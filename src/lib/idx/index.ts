@@ -20,8 +20,10 @@ export interface IdxRep {
   id: string;
   t: string;
   a: string;
-  /** ISRC */
+  /** ISRC (대표) */
   i?: string;
+  /** 같은 녹음의 ISRC 목록, 이른 발매 순 최대 3개 (대표와 같으면 생략) */
+  is?: string[];
   y?: number;
 }
 
