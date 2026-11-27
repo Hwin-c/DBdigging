@@ -1,5 +1,5 @@
 import { TwoLevelCache, type RunOptions } from "../cache";
-import { isBackingTrack, isVersionRecording } from "../filters";
+import { isBackingTrack, isMedleyTitle, isVersionRecording } from "../filters";
 import { deezerSearchTop } from "../preview";
 import { mbGet } from "./client";
 import type {
@@ -533,7 +533,7 @@ export async function getArtistCredits(
   mbid: string,
   opts?: RunOptions & { includePerformer?: boolean },
 ): Promise<PersonDetail> {
-  const ck = `artist:v4:${mbid}`; // v4: 가창 녹음(arid)은 가수 축(includePerformer)일 때만 보충
+  const ck = `artist:v5:${mbid}`; // v5: 가수 축 녹음에서 버전·메들리 제외 (v4: 가창 녹음(arid)은 가수 축(includePerformer)일 때만 보충)
   const hit = derived.get<PersonDetail>(ck);
   if (hit && (!opts?.includePerformer || hit.hasPerformerRecordings)) return hit;
   const detail = await fetchArtistCredits(mbid, opts);
@@ -592,7 +592,14 @@ async function fetchArtistCredits(
         opts,
       );
       const hits = (res.recordings ?? [])
-        .filter((r) => !r.video && !isBackingTrack(r.title, r.disambiguation ?? ""))
+        .filter(
+          (r) =>
+            !r.video &&
+            !isBackingTrack(r.title, r.disambiguation ?? "") &&
+            // 가수 축에서는 버전 녹음(Live, Remix 등)과 ` / `로 이어진 메들리도 뺀다
+            !isVersionRecording(r.title, r.disambiguation ?? "") &&
+            !isMedleyTitle(r.title),
+        )
         .map((r) => ({ r, h: toHit(r) }))
         .sort((x, y) => representativeOrder(x.h, y.h));
       for (const { r } of hits) {

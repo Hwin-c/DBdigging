@@ -36,6 +36,11 @@ export function isBackingTrack(title: string, disambiguation = ""): boolean {
   );
 }
 
+/** 제목에 " / "로 여러 곡이 이어진 메들리 ("Deja Vu / Rude Love / Cash Me Out", "4 Walls / Papi (Live)") */
+export function isMedleyTitle(title: string): boolean {
+  return /\s\/\s/.test(title);
+}
+
 /** 원곡이 아닌 버전 표기: 언어 버전, 리믹스, 라이브, 어쿠스틱, 편집본 등 */
 const VERSION_WORDS =
   /(^|[^\p{L}\p{N}])(ver\.?|version|remix|remixed|mix|edit|live|acoustic|demo|sped ?up|slowed|japanese|english|chinese|korean|spanish|reprise|rearranged|bonus)(?=$|[^\p{L}\p{N}])/iu;
