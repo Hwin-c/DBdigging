@@ -9,6 +9,8 @@ export interface ExampleSong {
   artist: string;
   isrc?: string;
   releaseGroupId?: string;
+  /** 인기곡 RSS에서 온 곡 (examples.json). 이 곡들에만 "요즘 많이 듣는 곡 · 기준 날짜"를 붙인다 */
+  popular?: boolean;
 }
 
 /** public/examples.json (scripts/build_examples.mjs가 만든다) */

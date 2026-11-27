@@ -1,0 +1,53 @@
+{
+  "title": "요즘 많이 듣는 곡",
+  "source": "Apple Music 한국 인기곡 RSS (popular: true인 곡만 해당, 나머지는 기존 예시 곡)",
+  "date": "2026-11-27",
+  "songs": [
+    {
+      "id": "d07d3c27-610e-4bc7-b831-07f6164f3731",
+      "title": "꿈꾸던 어른이 되었나요?",
+      "artist": "머무르",
+      "isrc": "KSB032601408",
+      "releaseGroupId": "401ce0b4-2785-4076-8b07-589bcc126010",
+      "popular": true
+    },
+    {
+      "id": "38906cfd-fd16-445d-a230-2aef4dcf0eaf",
+      "title": "LOVE ATTACK",
+      "artist": "RESCENE",
+      "isrc": "KRA382405206",
+      "releaseGroupId": "26996e38-8255-48e4-bb48-35ebc410984f",
+      "popular": true
+    },
+    {
+      "id": "0908b73f-1d25-42b2-9b5f-e032cf86b649",
+      "title": "기립 (GiiiRIP)",
+      "artist": "BIGBANG",
+      "isrc": "KRA402600062",
+      "releaseGroupId": "44ea7790-8ba2-4911-9aa0-f6f7317730c2",
+      "popular": true
+    },
+    {
+      "id": "f40e2f25-821e-4fa5-b6f6-21db6365de99",
+      "title": "첫 눈",
+      "artist": "EXO",
+      "isrc": "KRA301300270",
+      "releaseGroupId": "7ac33cf5-2b2d-43ad-8a5f-190b2bc27a6e",
+      "popular": true
+    },
+    {
+      "id": "eb18c447-5fbc-452d-8b87-d054ec52d723",
+      "title": "Flutter",
+      "artist": "Hearts2Hearts",
+      "isrc": "KRA302500478",
+      "releaseGroupId": "158311ee-7ed5-46a3-89e5-0e2ed6416a5c"
+    },
+    {
+      "id": "4d037b0c-bd99-4352-8fb7-43993597f109",
+      "title": "Supernova",
+      "artist": "aespa",
+      "isrc": "KRA302400090",
+      "releaseGroupId": "fa2db201-4629-464d-a1a3-86c9cbfc2564"
+    }
+  ]
+}

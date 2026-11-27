@@ -1,7 +1,7 @@
 "use client";
 import clsx from "clsx";
 import { Loader2, Search } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useAsync } from "@/hooks/useAsync";
 import { searchRecordings } from "@/lib/mb/api";
 import type { NoteItem } from "@/lib/note";
@@ -175,9 +175,11 @@ export function StartScreen({
           <div className="relative mt-5 flex max-w-[520px] flex-col items-center gap-2">
             {examplesLabel && <p className="text-[12px] text-[#9A9A9E]">{examplesLabel}</p>}
             <div className="flex flex-wrap justify-center gap-2">
-            {examples.map((e: ExampleSong) => (
+            {[...examples.filter((e) => e.popular), ...examples.filter((e) => !e.popular)].map((e: ExampleSong, i, all) => (
+              <Fragment key={e.id}>
+                {/* 인기곡 뒤에 기존 예시 곡이 이어지면 머리글 없이 줄을 나눈다 */}
+                {i > 0 && !e.popular && all[i - 1].popular && <span aria-hidden className="basis-full" />}
               <button
-                key={e.id}
                 type="button"
                 onClick={() => onStart(e)}
                 className="flex min-h-[44px] items-center gap-2 rounded-full border border-[#E5E5E5] bg-white py-1.5 pl-1.5 pr-4 text-[14px] text-black hover:border-black"
@@ -193,6 +195,7 @@ export function StartScreen({
                 />
                 {e.title}
               </button>
+              </Fragment>
             ))}
             </div>
           </div>

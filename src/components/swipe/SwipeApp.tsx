@@ -274,7 +274,9 @@ export function SwipeApp() {
         <StartScreen
           floating={floating}
           examples={examples}
-          examplesLabel={examplesFile ? `${examplesFile.title} · 기준 ${examplesFile.date}` : undefined}
+          examplesLabel={
+            examplesFile?.songs.some((s) => s.popular) ? `${examplesFile.title} · 기준 ${examplesFile.date}` : undefined
+          }
           note={note}
           onStart={start}
         />
