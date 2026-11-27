@@ -21,6 +21,7 @@ const EMPTY: DeckSnapshot = {
   focusId: null,
   mode: "similar",
   joined: null,
+  notice: null,
   progress: { phase: "idle", done: 0, total: 0 },
   error: null,
 };
@@ -101,6 +102,13 @@ export function SwipeApp() {
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [joinedN]);
+
+  // 덱의 알림 ("f(x)의 곡을 다 봤어요" 등)
+  const noticeN = snap.notice?.n ?? 0;
+  useEffect(() => {
+    if (snap.notice) showToast(snap.notice.text, MODE_TOAST_MS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noticeN]);
 
   const start = useCallback(
     (s: { id: string }) => {

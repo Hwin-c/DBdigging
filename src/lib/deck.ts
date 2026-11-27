@@ -184,6 +184,8 @@ export interface DeckCard {
   preview?: PreviewResult | null;
   /** 앨범 커버 주소 (Deezer·iTunes 조회에서 얻음, 미리듣기가 없어도 채워질 수 있음) */
   cover?: string;
+  /** 같은 녹음의 ISRC 목록 (이른 발매 순, 미리듣기·커버 조회용. isrc는 그중 대표) */
+  isrcs?: string[];
   /** 이 곡이 속한 작품 ID (영문 별칭 조회용) */
   workId?: string;
   /** 이 곡을 만든 사람 (색인 카드: 작품 조각의 크레딧, 이름은 앞쪽 카드가 되면 채움). 없으면 via로 대신 보여 준다 */
@@ -235,6 +237,8 @@ export interface DeckSnapshot {
   mode: SoundMode;
   /** 마지막으로 합류한 사람들 (n이 바뀌면 새 알림) */
   joined: { names: string[]; n: number } | null;
+  /** 덱이 알리는 한 줄 (예: "f(x)의 곡을 다 봤어요", n이 바뀌면 새 알림) */
+  notice: { text: string; n: number } | null;
   progress: DeckProgress;
   error: string | null;
 }
@@ -502,6 +506,7 @@ export class Deck {
   private focusId: string | null = null;
   private mode: SoundMode = "similar";
   private joined: { names: string[]; n: number } | null = null;
+  private notice: { text: string; n: number } | null = null;
   private served = 0;
   private contrastDebt = 0;
   private recentArtists: string[] = [];
@@ -569,6 +574,7 @@ export class Deck {
       focusId: this.focusId,
       mode: this.mode,
       joined: this.joined,
+      notice: this.notice,
       progress: { ...this.progress },
       error: this.error,
     };
@@ -620,6 +626,7 @@ export class Deck {
     this.path = [];
     this.focusId = null;
     this.joined = null;
+    this.notice = null;
     this.recentArtists = [];
     this.served = 0;
     this.contrastDebt = 0;
@@ -822,6 +829,7 @@ export class Deck {
   private advance(): DeckCard | undefined {
     const card = this.queue.shift();
     if (card) this.markSeen(card.id);
+    if (this.releaseFocusIfDone()) return card;
     this.fillQueue();
     this.prefetch();
     this.emit();
@@ -846,9 +854,41 @@ export class Deck {
    * 더 모아야 하는지: 같은 가수 규칙 때문에 지금 못 쓰는 후보는 세지 않는다
    * (한 가수 곡만 쌓여 대기열이 멈추는 것 방지). 후보는 POOL_MAX까지만 쌓는다.
    */
-  /** 후보가 아직 없는 (살아 있는) 인물들의 비중 몫 */
+  /** 집중 중이면 그 인물이 데려온 후보만, 아니면 전체 후보 */
+  private cands(): DeckCard[] {
+    const id = this.focusId;
+    return id ? this.pool.filter((c) => c.via.some((v) => v.personId === id)) : this.pool;
+  }
+
+  /** 지금 집중 중인 (아직 후보가 남은) 인물. 없으면 undefined */
+  private focusedLive(): PersonState | undefined {
+    const p = this.focusId ? this.people.get(this.focusId) : undefined;
+    return p && !p.exhausted ? p : undefined;
+  }
+
+  /**
+   * 집중한 인물의 후보가 떨어졌으면 알림을 남기고 집중을 푼다.
+   * 지금 보이는 카드·대기열·후보 어디에도 그 인물 카드가 없고, 그 인물의 곡 목록도 바닥났을 때.
+   */
+  private releaseFocusIfDone(): boolean {
+    const id = this.focusId;
+    if (!id || this.focusedLive()) return false;
+    if ([...this.queue, ...this.pool].some((c) => !c.isOrigin && c.via.some((v) => v.personId === id))) return false;
+    const p = this.people.get(id);
+    const name = p ? this.displayName(id, p.name, p.disambiguation) : "";
+    this.focusId = null;
+    this.notice = { text: name ? `${name}의 곡을 다 봤어요` : "집중을 풀었어요", n: (this.notice?.n ?? 0) + 1 };
+    this.exhausted = false;
+    this.requeue();
+    this.emit();
+    void this.collect();
+    return true;
+  }
+
+  /** 후보가 아직 없는 (살아 있는) 인물들의 비중 몫. 집중 중이면 그 인물만 본다 */
   private pendingShare(): number {
-    const live = [...this.people.values()].filter((p) => !p.exhausted);
+    const f = this.focusedLive();
+    const live = f ? [f] : [...this.people.values()].filter((p) => !p.exhausted);
     const total = live.reduce((t, p) => t + this.effWeight(p), 0);
     if (total <= 0) return 0;
     const has = new Set(this.pool.filter((c) => this.artistOk(c)).map((c) => c.via[0].personId));
@@ -857,6 +897,15 @@ export class Deck {
   }
 
   private needMore(): boolean {
+    if (this.focusId) {
+      // 집중 중: 그 인물 후보만 모은다 (바닥났으면 그만 모으고 집중을 푼다)
+      const p = this.focusedLive();
+      if (!p || this.pool.length >= DECK.POOL_HARD_MAX) return false;
+      const mine = [...this.queue.slice(1), ...this.pool].filter(
+        (c) => !c.isOrigin && c.via.some((v) => v.personId === this.focusId),
+      ).length;
+      return mine < DECK.QUEUE_MIN + DECK.POOL_EXTRA;
+    }
     if (this.pool.length >= DECK.POOL_HARD_MAX) return false;
     if (this.pendingShare() >= DECK.WAIT_SHARE) return true;
     if (this.pool.length >= DECK.POOL_MAX) return false;
@@ -883,6 +932,7 @@ export class Deck {
         this.prefetch();
         this.emit();
       }
+      if (!ctl.signal.aborted && this.releaseFocusIfDone()) return;
       if (!ctl.signal.aborted) {
         this.progress = { phase: this.exhausted ? "exhausted" : "idle", done: 0, total: 0 };
         if (this.exhausted) this.fillQueue(true);
@@ -904,7 +954,9 @@ export class Deck {
   private async round(opts: { low: true; signal: AbortSignal }) {
     const origin = this.origin_;
     if (!origin) return;
-    const live = [...this.people.values()].filter((p) => !p.exhausted);
+    // 집중 중이면 그 인물만 (후보가 남은 경우)
+    const f = this.focusedLive();
+    const live = f ? [f] : [...this.people.values()].filter((p) => !p.exhausted);
     if (!live.length) {
       this.exhausted = true;
       return;
@@ -1009,7 +1061,7 @@ export class Deck {
         disambiguation: "",
         length: null,
         firstReleaseDate: r.y ? String(r.y) : "",
-        isrcs: r.i ? [r.i] : [],
+        isrcs: [...new Set([...(r.is ?? []), ...(r.i ? [r.i] : [])])],
         video: false,
       });
       recIds.set(x, r.id);
@@ -1058,6 +1110,7 @@ export class Deck {
         artist: r.artist,
         primaryArtist: r.artistIds[0] ?? r.artist,
         isrc: r.isrcs[0],
+        isrcs: r.isrcs,
         releaseGroupId: r.releaseGroupId,
         via: [this.via(x.p, x.it)],
         features: r.isrcs[0] ? undefined : null,
@@ -1178,7 +1231,7 @@ export class Deck {
    */
   private fillQueue(relax = false) {
     const base = this.origin_?.features;
-    while (this.queue.length < DECK.QUEUE_MIN && this.pool.length) {
+    while (this.queue.length < DECK.QUEUE_MIN && this.cands().length) {
       const position = this.served + 1;
       if (position % DECK.CONTRAST_EVERY === 0) this.contrastDebt = Math.max(this.contrastDebt, 1);
       // 신나게·잔잔하게로 정한 동안에는 '다른 분위기' 카드를 끼우지 않는다 (방향이 흐려지지 않도록)
@@ -1206,7 +1259,7 @@ export class Deck {
       // 비중이 큰 인물의 후보가 아직 없으면, 보여 줄 추천 카드가 남아 있는 동안 기다린다
       const recInQueue = this.queue.filter((c) => !c.isOrigin).length;
       if (!relax && !this.exhausted && recInQueue >= 1 && this.pendingShare() >= DECK.WAIT_SHARE) break;
-      const usable = this.pool.filter((c) => this.artistOk(c));
+      const usable = this.cands().filter((c) => this.artistOk(c));
       let chosen: DeckCard | undefined;
       if (usable.length) {
         // 비슷한 분위기가 아닌 방향은 후보 전체에서 방향에 맞는 위쪽 절반 안에서만 고른다 (사람 안에서만 정렬하면 방향이 안 느껴진다)
@@ -1225,18 +1278,19 @@ export class Deck {
       }
       // 보여 줄 카드가 하나도 없거나 후보가 가득 찼으면 같은 가수 규칙을 푼다 (멈춤 방지)
       if (!chosen && (relax || this.exhausted || this.queue.length === 0 || this.pool.length >= DECK.POOL_MAX))
-        chosen = this.byMode(this.pool)[0];
+        chosen = this.byMode(this.cands())[0];
       if (!chosen) break;
       this.take(chosen);
     }
   }
 
   /** 곡 하나의 미리듣기 조회. 같은 곡은 한 번만 받고, 결과는 대기열·후보의 같은 id 카드에 모두 넣는다 */
-  private fetchPreview(c: { id: string; isrc?: string; title: string; artist: string; workId?: string }): Promise<PreviewResult | null> {
+  private fetchPreview(c: { id: string; isrc?: string; isrcs?: string[]; title: string; artist: string; workId?: string }): Promise<PreviewResult | null> {
     let p = this.previews.get(c.id);
     if (!p) {
       p = findMedia({
         isrc: c.isrc,
+        isrcs: c.isrcs,
         title: c.title,
         artist: c.artist,
         // 영문 별칭은 앞쪽 카드에서 다른 방법이 모두 실패했을 때만 (MusicBrainz 1회, 캐시)
@@ -1262,7 +1316,7 @@ export class Deck {
   private quickPreview(card: DeckCard) {
     if (!card.isrc || card.preview !== undefined || this.quickChecked.has(card.id)) return;
     this.quickChecked.add(card.id);
-    void findMedia({ isrc: card.isrc, title: card.title, artist: card.artist, quick: true }).then((m) => {
+    void findMedia({ isrc: card.isrc, isrcs: card.isrcs, title: card.title, artist: card.artist, quick: true }).then((m) => {
       if (m.cover && !card.cover) card.cover = m.cover;
       if (m.preview && card.preview === undefined) card.preview = m.preview;
       this.fillQueue();
@@ -1344,7 +1398,7 @@ export class Deck {
   }
 
   /** 재생 버튼·넘길 때 쓰는 미리듣기 조회 (미리 받는 중이면 그 결과를 기다린다) */
-  ensurePreview(card: { id: string; isrc?: string; title: string; artist: string; workId?: string }): Promise<PreviewResult | null> {
+  ensurePreview(card: { id: string; isrc?: string; isrcs?: string[]; title: string; artist: string; workId?: string }): Promise<PreviewResult | null> {
     return this.fetchPreview(card);
   }
 }
