@@ -4,14 +4,6 @@
   "date": "2026-11-27",
   "songs": [
     {
-      "id": "d07d3c27-610e-4bc7-b831-07f6164f3731",
-      "title": "꿈꾸던 어른이 되었나요?",
-      "artist": "머무르",
-      "isrc": "KSB032601408",
-      "releaseGroupId": "401ce0b4-2785-4076-8b07-589bcc126010",
-      "popular": true
-    },
-    {
       "id": "38906cfd-fd16-445d-a230-2aef4dcf0eaf",
       "title": "LOVE ATTACK",
       "artist": "RESCENE",
@@ -48,6 +40,13 @@
       "artist": "aespa",
       "isrc": "KRA302400090",
       "releaseGroupId": "fa2db201-4629-464d-a1a3-86c9cbfc2564"
+    },
+    {
+      "id": "cf3b2fd9-e6cc-49bf-abf3-63a3af75a6dc",
+      "title": "밤편지",
+      "artist": "IU",
+      "isrc": "KRA381700611",
+      "releaseGroupId": "eb99a577-be58-4eb4-a0a2-f1860c3e5158"
     }
   ]
 }

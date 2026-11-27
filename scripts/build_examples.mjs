@@ -7,7 +7,7 @@
  *    feed.updated, feed.results[].{name, artistName, id, releaseDate})
  * 2) 곡마다 MusicBrainz 녹음으로 맞춘다 (요청 간격 1.2초, fmt=json)
  * 3) 크레딧이 있는 곡만 남긴다
- *    - 색인(public/idx/v1)에 작품 크레딧이 1명 이상 있으면 통과
+ *    - 색인(public/idx/v1)에 작품 크레딧(작곡·작사·편곡)이 2명 이상 있으면 통과
  *    - 색인에 없으면 MusicBrainz 녹음 조회(inc=artist-rels+work-rels+work-level-rels, 같은 1회 호출)로
  *      핵심 크레딧(작곡·작사·편곡·프로듀서) 인물이 2명 이상일 때 통과
  * 4) 인기곡이 6곡이 안 되면 src/components/swipe/examples.ts의 기존 예시 곡으로 채워 6곡을 저장한다.
@@ -36,11 +36,11 @@ async function mb(pathname, params) {
   if (wait > 0) await sleep(wait);
   last = Date.now();
   const url = `https://musicbrainz.org/ws/2/${pathname}?${new URLSearchParams({ ...params, fmt: "json" })}`;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 5; i++) {
     const res = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/json" } });
     if (res.ok) return res.json();
     if (res.status !== 503) throw new Error(`MusicBrainz ${res.status}`);
-    await sleep(2000 * (i + 1));
+    await sleep(3000 * (i + 1));
     last = Date.now();
   }
   throw new Error("MusicBrainz 503");
@@ -108,12 +108,13 @@ async function main() {
       const d = await mb(`recording/${hit.id}`, { inc: "artist-rels+work-rels+work-level-rels" });
       const works = (d.relations ?? []).filter((x) => x.work).map((x) => x.work.id);
       const n = Math.max(0, ...works.map(indexCredits));
-      const apiN = n ? 0 : coreArtists(d);
-      if (!n && apiN < 2) {
-        console.log(`- 크레딧 부족(색인 0명, MusicBrainz 핵심 크레딧 ${apiN}명): ${r.name} / ${r.artistName}`);
+      // 핵심 크레딧이 2명 이상이어야 통과 (1명이면 추천 후보가 적어 시작 곡으로 부적합). 색인이 2명 미만이면 MusicBrainz 관계로 한 번 더 센다
+      const apiN = n >= 2 ? 0 : coreArtists(d);
+      if (n < 2 && apiN < 2) {
+        console.log(`- 크레딧 부족(색인 ${n}명, MusicBrainz 핵심 크레딧 ${apiN}명): ${r.name} / ${r.artistName}`);
         continue;
       }
-      popularCredit.push(n ? "index" : "api");
+      popularCredit.push(n >= 2 ? "index" : "api");
       songs.push({
         id: hit.id,
         title: hit.title,
@@ -122,7 +123,7 @@ async function main() {
         releaseGroupId: hit.releases?.[0]?.["release-group"]?.id,
         popular: true,
       });
-      console.log(`+ ${hit.title} / ${r.artistName} (${n ? `색인 크레딧 ${n}명` : `MusicBrainz 핵심 크레딧 ${apiN}명`})`);
+      console.log(`+ ${hit.title} / ${r.artistName} (${n >= 2 ? `색인 크레딧 ${n}명` : `MusicBrainz 핵심 크레딧 ${apiN}명`})`);
     } catch (e) {
       console.log(`- 실패: ${r.name}: ${e.message}`);
     }
