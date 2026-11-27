@@ -12,7 +12,9 @@ MusicBrainz 덤프(CC0)에서 뽑은 TSV로 정적 크레딧 색인을 만든다
 출력(--out, 기본 public/idx/v1):
   meta.json
   p/{인물ID 앞 2글자}.json  { 인물ID: { n, d?, w: [[작품ID, 역할코드]] } }
-  w/{작품ID 앞 3글자}.json  { 작품ID: { t, c: [[인물ID, 역할코드]], r: { id, t, a, i, y } } }
+  w/{작품ID 앞 3글자}.json  { 작품ID: { t, c: [[인물ID, 역할코드]], r: { id, t, a, i, is?, y } } }
+      i  = 대표 ISRC (가장 많은 발매에 붙은 것)
+      is = 같은 녹음의 ISRC 목록, 가장 이른 발매 순 최대 3개 (대표 하나뿐이면 생략)
 
 규칙
   1) 녹음 합치기: 녹음ID별 가장 이른 날짜, Official 여부, 대표 ISRC(가장 많은 발매에 붙은 것).
@@ -214,10 +216,19 @@ def build_tables(con: duckdb.DuckDBPyConnection, inp: str, reuse: bool, t0: floa
               WHERE i <> '' GROUP BY r, i)
             GROUP BY r""",
     )
+    # ISRC 목록: ISRC마다 가장 이른 발매 날짜, 이른 순(같으면 발매 수 많은 순) 최대 3개
+    step(
+        "rec_isrcs",
+        f"""SELECT r, list(i ORDER BY d, n DESC, i)[1:3] isrcs FROM (
+              SELECT r, i, min(dk) d, count(*) n FROM (
+                SELECT r, {DATE_KEY_SQL} dk, trim(unnest(string_split(isrc, ';'))) i FROM occ)
+              WHERE i <> '' GROUP BY r, i)
+            GROUP BY r""",
+    )
     step(
         "rep",
-        """SELECT wr.w, rec.r, rec.title, rec.artist, rec.first_date, ri.isrc
-            FROM wr JOIN rec USING (r) JOIN rec_isrc ri USING (r)
+        """SELECT wr.w, rec.r, rec.title, rec.artist, rec.first_date, ri.isrc, rs.isrcs
+            FROM wr JOIN rec USING (r) JOIN rec_isrc ri USING (r) JOIN rec_isrcs rs USING (r)
             WHERE NOT excluded(rec.title)
             QUALIFY row_number() OVER (
               PARTITION BY wr.w ORDER BY rec.official DESC, rec.first_date, rec.occ_n DESC, rec.r) = 1""",
@@ -253,6 +264,15 @@ def year(d: str | None) -> int | None:
 
 def dump(obj: dict) -> bytes:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def make_work(row) -> dict:
+    r = {"id": row[4], "t": row[5], "a": row[6], "i": row[7]}
+    isrcs = list(row[9] or [])
+    if isrcs and isrcs != [row[7]]:  # 대표 ISRC와 같은 하나뿐이면 생략해 용량을 아낀다
+        r["is"] = isrcs
+    r["y"] = year(row[8])
+    return {"t": row[2], "c": row[3] or [], "r": r}
 
 
 def write_shards(con: duckdb.DuckDBPyConnection, sql: str, folder: str, make, sizes: dict[str, int]) -> int:
@@ -322,18 +342,14 @@ def main() -> None:
     works_sql = f"""
         SELECT substr(rep.w::VARCHAR, 1, {W_SHARD}) sh, rep.w::VARCHAR w, coalesce(works.t, rep.title) t,
                (SELECT list([wc.p::VARCHAR, wc.code] ORDER BY wc.code, wc.p) FROM wc WHERE wc.w = rep.w) c,
-               rep.r::VARCHAR r, rep.title rt, rep.artist ra, rep.isrc, rep.first_date
+               rep.r::VARCHAR r, rep.title rt, rep.artist ra, rep.isrc, rep.first_date, rep.isrcs
         FROM rep LEFT JOIN works ON works.w = rep.w
         ORDER BY sh"""
     n_works = write_shards(
         con,
         works_sql,
         os.path.join(staging, "w"),
-        lambda row: {
-            "t": row[2],
-            "c": row[3] or [],
-            "r": {"id": row[4], "t": row[5], "a": row[6], "i": row[7], "y": year(row[8])},
-        },
+        make_work,
         sizes,
     )
     log(f"작품 조각 완료: {n_works:,}개", t0)
@@ -368,7 +384,7 @@ def main() -> None:
         "counts": {"people": n_people, "works": n_works, "files": len(sizes) + 1},
         "shards": {
             "p": f"p/{{인물ID 앞 {P_SHARD}글자}}.json → {{인물ID: {{n, d?, w: [[작품ID, 역할코드]]}}}}",
-            "w": f"w/{{작품ID 앞 {W_SHARD}글자}}.json → {{작품ID: {{t, c: [[인물ID, 역할코드]], r: {{id, t, a, i, y}}}}}}",
+            "w": f"w/{{작품ID 앞 {W_SHARD}글자}}.json → {{작품ID: {{t, c: [[인물ID, 역할코드]], r: {{id, t, a, i, is?, y}}}}}}",
         },
         "roles": {"C": "작곡", "L": "작사", "W": "작사·작곡", "A": "편곡", "O": "그 밖"},
         "license": "Data: MusicBrainz (CC0)",
