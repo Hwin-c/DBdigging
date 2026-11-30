@@ -4,7 +4,8 @@ import { Loader2, Search } from "lucide-react";
 import { Fragment, useState } from "react";
 import { useAsync } from "@/hooks/useAsync";
 import { spotifyTrackUrl, type SpotifyTrack } from "@/lib/proxy";
-import { resolveSpotifyTrack, startSearch } from "@/lib/startSearch";
+import { resolveWithRetry, startSearch } from "@/lib/startSearch";
+import { MbError } from "@/lib/mb/client";
 import type { NoteItem } from "@/lib/note";
 import { Cover } from "./Cover";
 import type { ExampleSong } from "./examples";
@@ -123,18 +124,23 @@ export function StartScreen({
   const showing = !!query;
   // Spotify 곡을 고르면 MusicBrainz 녹음을 찾는 동안 그 줄에 표시
   const [resolving, setResolving] = useState<string | null>(null);
-  const [resolveError, setResolveError] = useState<{ id: string; text: string } | null>(null);
+  const [resolveError, setResolveError] = useState<{ id: string; text: string; busy?: boolean } | null>(null);
 
   const pickSpotify = async (t: SpotifyTrack) => {
     if (resolving) return;
     setResolving(t.id);
     setResolveError(null);
     try {
-      const r = await resolveSpotifyTrack(t);
+      const r = await resolveWithRetry(t);
       if (r) onStart({ id: r.id, title: t.name, artist: t.artists.map((a) => a.name).join(", ") });
       else setResolveError({ id: t.id, text: "MusicBrainz에 아직 없는 곡이라 디깅을 시작할 수 없어요" });
     } catch (e) {
-      setResolveError({ id: t.id, text: e instanceof Error ? e.message : "MusicBrainz에서 찾지 못했어요" });
+      const busy = e instanceof MbError && e.status === 503;
+      setResolveError({
+        id: t.id,
+        text: busy ? "MusicBrainz가 잠시 바빠요" : e instanceof Error ? e.message : "MusicBrainz에서 찾지 못했어요",
+        busy,
+      });
     } finally {
       setResolving(null);
     }
@@ -173,7 +179,19 @@ export function StartScreen({
           Spotify
         </a>
       </div>
-      {resolveError?.id === t.id && <p className="mt-1 text-[13px] text-black">{resolveError.text}</p>}
+      {resolveError?.id === t.id && (
+        <p className="mt-1 text-[13px] text-black">
+          {resolveError.text}
+          {resolveError.busy && (
+            <>
+              {" "}
+              <button type="button" onClick={() => void pickSpotify(t)} className="min-h-[32px] underline underline-offset-2">
+                다시 시도
+              </button>
+            </>
+          )}
+        </p>
+      )}
     </li>
   );
 

@@ -6,6 +6,7 @@
  */
 import { baseTitle } from "./filters";
 import { findRecordingByIsrc, normalizeTitle, searchRecordings, type SearchHit } from "./mb/api";
+import { MbError } from "./mb/client";
 import { ProxyError, spotifySearch, type SpotifyTrack } from "./proxy";
 
 export type StartSearchResult =
@@ -14,21 +15,30 @@ export type StartSearchResult =
 
 const norm = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[\s\p{P}\p{S}]+/gu, "");
 
-/** 질의에 결과 가수 이름이 들어 있는지 (중계 서버 match=artist와 같은 규칙) */
+/** 질의에 결과 가수 이름이 들어 있는지: 한글·영문 표기(name, nameEn) 둘 다 (중계 서버 match=artist와 같은 규칙) */
 export function artistInQuery(t: SpotifyTrack, q: string): boolean {
   const nq = norm(q);
-  return t.artists.some((a) => {
-    const na = norm(a.name);
-    return na.length >= 2 && nq.includes(na);
-  });
+  return t.artists.some((a) =>
+    [a.name, a.nameEn].some((n) => {
+      const na = norm(n ?? "");
+      return na.length >= 2 && nq.includes(na);
+    }),
+  );
+}
+
+/** 결과 제목이 질의와 같은 곡인지 (버전 표기를 지운 제목끼리) */
+export function titleIsQuery(t: SpotifyTrack, q: string): boolean {
+  const a = normalizeTitle(baseTitle(t.name));
+  return !!a && a === normalizeTitle(baseTitle(q));
 }
 
 export async function startSearch(q: string): Promise<StartSearchResult> {
   try {
     const items = await spotifySearch(q);
     if (items.length) {
-      const matched = items.filter((t) => artistInQuery(t, q));
-      // 질의에 가수가 없거나 맞는 결과가 없으면 모두 위에
+      // 질의에 가수가 있으면 그 가수의 곡을 위에. 없으면 제목이 질의와 같은 곡을 위에 ("love is lonely" → NMIXX 곡만)
+      let matched = items.filter((t) => artistInQuery(t, q));
+      if (!matched.length) matched = items.filter((t) => titleIsQuery(t, q));
       return matched.length
         ? { kind: "spotify", matched, others: items.filter((t) => !matched.includes(t)) }
         : { kind: "spotify", matched: items, others: [] };
@@ -48,6 +58,19 @@ function titleClose(a: string, b: string): boolean {
 }
 
 export type ResolveResult = { id: string; via: "isrc" | "search" } | null;
+
+/** 곡을 고른 뒤 MusicBrainz가 503이면 기다렸다 다시 (mbGet이 2·4초 재시도한 뒤 한 번 더 8초) */
+export const RESOLVE_RETRY_MS = 8000;
+
+export async function resolveWithRetry(t: SpotifyTrack): Promise<ResolveResult> {
+  try {
+    return await resolveSpotifyTrack(t);
+  } catch (e) {
+    if (!(e instanceof MbError && e.status === 503)) throw e;
+    await new Promise((r) => setTimeout(r, RESOLVE_RETRY_MS));
+    return resolveSpotifyTrack(t);
+  }
+}
 
 /**
  * Spotify 곡 → MusicBrainz 녹음 ID.

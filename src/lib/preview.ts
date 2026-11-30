@@ -83,16 +83,22 @@ function deezerFullTitle(t: { title?: string; title_short?: string; title_versio
  * want를 주면 버전 표기·길이가 다른 결과는 미리듣기도 커버도 쓰지 않는다.
  * (ISRC 조회는 다른 언어 제목이 올 수 있어 제목 본문은 비교하지 않는다. 예: 아이와 나의 바다 → "My sea")
  */
-async function fromDeezerFull(isrc: string, want?: WantRecording): Promise<{ preview: PreviewResult | null; cover?: string }> {
+async function fromDeezerFull(
+  isrc: string,
+  want?: WantRecording,
+): Promise<{ preview: PreviewResult | null; cover?: string; title?: string }> {
   const t = await jsonp<DeezerTrack>(`https://api.deezer.com/track/isrc:${encodeURIComponent(isrc)}`);
   if (t.error) return { preview: null };
   if (want && !matchesRecording(want, { title: deezerFullTitle(t), lengthMs: t.duration ? t.duration * 1000 : null }))
     return { preview: null };
   const cover = t.album?.cover_big ?? t.album?.cover_medium;
-  if (!t.preview) return { preview: null, cover };
+  // 같은 녹음(ISRC)의 Deezer 제목: 한국 곡은 영어 제목("싫은 날" → "Bad Day")이 많아 iTunes·Deezer 검색 제목 후보로 쓴다
+  const title = t.title_short || t.title;
+  if (!t.preview) return { preview: null, cover, title };
   return {
     preview: { source: "deezer", url: t.preview, link: t.link ?? `https://www.deezer.com/track/${t.id}`, cover },
     cover,
+    title,
   };
 }
 
@@ -252,21 +258,26 @@ export async function findMedia(opts: {
   const want: WantRecording = { title: opts.title, lengthMs: opts.lengthMs, disambiguation: opts.disambiguation };
   const done = (p: PreviewResult): MediaResult => ({ preview: p, cover: p.cover ?? cover });
   const isrcs = [...new Set([...(opts.isrcs ?? []), ...(opts.isrc ? [opts.isrc] : [])])].slice(0, ISRC_TRIES);
+  // ISRC로 확인한 같은 녹음의 다른 언어 제목 (2026-11-30 점검: 싫은 날·밤편지는 iTunes에 영어 제목으로만 있음)
+  const isrcTitles: string[] = [];
   for (const isrc of isrcs) {
     try {
       const d = await fromDeezerFull(isrc, want);
       cover = cover ?? d.cover; // 앞쪽(이른 발매) ISRC의 앨범 커버가 우선
+      if (d.title && normalizeTitle(d.title) !== normalizeTitle(opts.title)) isrcTitles.push(d.title);
       if (d.preview) return done({ ...d.preview, cover });
     } catch {
       /* 다음 ISRC·단계로 */
     }
   }
   if (opts.quick) return { preview: null, cover };
-  try {
-    const it = await fromItunes(opts.title, opts.artist, want);
-    if (it) return done(it);
-  } catch {
-    /* 다음 단계로 */
+  for (const t of [opts.title, ...new Set(isrcTitles)]) {
+    try {
+      const it = await fromItunes(t, opts.artist, want);
+      if (it) return done(it);
+    } catch {
+      /* 다음 제목·단계로 */
+    }
   }
   let names: string[] = [];
   if (opts.aliases) {
@@ -284,7 +295,7 @@ export async function findMedia(opts: {
       }
     }
   }
-  for (const t of [opts.title, ...names]) {
+  for (const t of [...new Set([opts.title, ...isrcTitles, ...names])]) {
     try {
       const dz = await fromDeezerSearch(t, opts.artist, want);
       if (dz) return done(dz);

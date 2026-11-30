@@ -46,7 +46,8 @@ async function proxyGet<T>(path: string, params: Record<string, string>): Promis
 export interface SpotifyTrack {
   id: string;
   name: string;
-  artists: Array<{ id: string; name: string }>;
+  /** nameEn: lang=ko 결과에서 같은 가수의 영문 표기 (예: 아이유 → IU). 중계 서버가 붙인다 */
+  artists: Array<{ id: string; name: string; nameEn?: string }>;
   album: { name: string; release_date: string; image: string | null };
   isrc: string | null;
   duration_ms: number;
@@ -60,6 +61,29 @@ export async function spotifySearch(q: string, limit = 10): Promise<SpotifyTrack
 }
 
 export const spotifyTrackUrl = (id: string) => `https://open.spotify.com/track/${id}`;
+
+const normLoose = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[\s\p{P}\p{S}]+/gu, "");
+
+/**
+ * Spotify 위젯용 곡 ID: ISRC가 있으면 isrc:검색 1건, 없으면 "제목 가수" 검색 1위가 가수 일치할 때만.
+ * "Spotify로 듣기"를 누를 때만 부른다
+ */
+export async function spotifyTrackFor(c: { isrc?: string; title: string; artist: string }): Promise<string | null> {
+  if (c.isrc) {
+    proxyStats.search++;
+    const j = await proxyGet<{ items?: SpotifyTrack[] }>("/api/search", { q: `isrc:${c.isrc}`, limit: "1" });
+    if (j.items?.[0]) return j.items[0].id;
+  }
+  proxyStats.search++;
+  const j = await proxyGet<{ items?: SpotifyTrack[] }>("/api/search", { q: `${c.title} ${c.artist}`, limit: "1" });
+  const top = j.items?.[0];
+  const want = normLoose(c.artist);
+  const ok = top?.artists.some((a) => {
+    const n = normLoose(a.name);
+    return !!n && !!want && (n.includes(want) || want.includes(n));
+  });
+  return ok && top ? top.id : null;
+}
 
 /* ───────── 크레딧 (Genius) ───────── */
 
