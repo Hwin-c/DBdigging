@@ -119,6 +119,41 @@ export function gate(req: Request): { stop: Response | null; origin: string | nu
   return { stop: null, origin };
 }
 
+/* ───────── 핸들러 공통 래퍼 ───────── */
+
+const SECRET_NAMES = ["SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "GENIUS_ACCESS_TOKEN"];
+
+/** 로그에 남길 문자열에서 키 값을 가린다 */
+export function redact(text: string): string {
+  let s = text;
+  for (const n of SECRET_NAMES) {
+    const v = env(n);
+    if (v && v.length >= 6) s = s.split(v).join("[REDACTED]");
+  }
+  return s;
+}
+
+/**
+ * 모든 핸들러 공통: 사전 요청·CORS·요청 제한을 거친 뒤 본문을 실행한다.
+ * 어떤 오류도 CORS 헤더가 붙은 JSON {error, status, retryAfter}로 돌려준다 (응답에는 고정 문구만, 키 값 없음).
+ */
+export function handler(fn: (req: Request, origin: string) => Promise<Response>): (req: Request) => Promise<Response> {
+  return async (req: Request) => {
+    let origin: string | null = null;
+    try {
+      const g = gate(req);
+      origin = g.origin;
+      if (g.stop) return g.stop;
+      return await fn(req, origin as string);
+    } catch (e) {
+      if (e instanceof UpstreamError) return upstreamResponse(e, origin);
+      const detail = e instanceof Error ? `${e.name}: ${e.message}` : typeof e;
+      console.error(`[proxy] ${new URL(req.url).pathname} 처리 중 오류 ${redact(detail).slice(0, 300)}`);
+      return json({ error: "서버 오류", status: 500, retryAfter: null }, 500, origin);
+    }
+  };
+}
+
 /* ───────── 문자열 비교 (scripts/genius_probe.mjs 규칙) ───────── */
 
 export const norm = (s: string | null | undefined) =>

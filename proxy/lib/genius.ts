@@ -1,7 +1,7 @@
 /**
  * Genius API: 곡 찾기와 크레딧. 가사·설명 본문은 받아도 돌려주지 않는다 (비상업 이용, 가사 미사용).
  */
-import { env, overlapArtist, overlapTitle, retryAfterOf, UpstreamError } from "./common";
+import { env, overlapArtist, overlapTitle, retryAfterOf, UpstreamError } from "./common.js";
 
 async function genius<T>(path: string): Promise<T> {
   const key = env("GENIUS_ACCESS_TOKEN");

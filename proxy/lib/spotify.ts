@@ -1,5 +1,5 @@
 /** Spotify Web API (Client Credentials). 토큰은 함수 메모리에 만료 전까지 재사용 */
-import { env, retryAfterOf, UpstreamError } from "./common";
+import { env, retryAfterOf, UpstreamError } from "./common.js";
 
 let token: { value: string; expires: number } | null = null;
 
