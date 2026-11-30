@@ -1,5 +1,5 @@
 import { TwoLevelCache, type RunOptions } from "../cache";
-import { isBackingTrack, isMedleyTitle, isVersionRecording } from "../filters";
+import { isBackingTrack, isMedleyTitle, isNonSong, isUnreleased, isVersionRecording } from "../filters";
 import { deezerSearchTop } from "../preview";
 import { mbGet } from "./client";
 import type {
@@ -503,7 +503,7 @@ export async function getRecording(mbid: string): Promise<RecordingDetail> {
     length: r.length,
     firstReleaseDate: r["first-release-date"] ?? releases[0]?.date ?? "",
     releaseTitle: releases[0]?.title ?? "",
-    releaseGroupId: derived.get<BatchRecording>(`rec:${r.id}`)?.releaseGroupId ?? pickReleaseGroup(r.releases ?? []),
+    releaseGroupId: derived.get<BatchRecording>(recKey(r.id))?.releaseGroupId ?? pickReleaseGroup(r.releases ?? []),
     isrcs: r.isrcs ?? [],
     works,
     credits: sortCredits([...people.values()]),
@@ -603,19 +603,10 @@ async function fetchArtistCredits(
         .map((r) => ({ r, h: toHit(r) }))
         .sort((x, y) => representativeOrder(x.h, y.h));
       for (const { r } of hits) {
-        const rec: BatchRecording = {
-          id: r.id,
-          title: r.title,
-          artist: creditText(r["artist-credit"]),
-          artistIds: (r["artist-credit"] ?? []).map((c) => c.artist.id),
-          disambiguation: r.disambiguation ?? "",
-          length: r.length ?? null,
-          firstReleaseDate: r["first-release-date"] ?? "",
-          isrcs: r.isrcs ?? [],
-          video: !!r.video,
-          releaseGroupId: pickReleaseGroup(r.releases ?? []),
-        };
-        derived.set(`rec:${r.id}`, rec);
+        const rec = searchToBatch(r);
+        derived.set(recKey(r.id), rec);
+        // 노래가 아닌 트랙(짧은 말소리·홍보용만·Spokenword 등)과 발매 전 녹음은 가수 축 후보에서도 뺀다
+        if (isNonSong(nonSongInput(rec)) || isUnreleased(rec.firstReleaseDate)) continue;
         add("recording", r.id, r.title, r.disambiguation ?? "", "노래");
       }
     } catch (e) {
@@ -703,6 +694,9 @@ function originalness(r: WorkRecording): number {
   else if (r.disambiguation) s -= 1;
   if (/[([]/.test(r.title)) s -= 2;
   if (r.isrcs.length) s += 2;
+  // 발매 전 녹음·노래가 아닌 짧은 트랙은 대표로 고르지 않는다 (다른 녹음이 있으면)
+  if (isUnreleased(r.firstReleaseDate)) s -= 30;
+  if (isNonSong({ lengthMs: r.length })) s -= 30;
   return s;
 }
 
@@ -761,6 +755,43 @@ export async function findIsrcFallback(
 export interface BatchRecording extends WorkRecording {
   /** 커버용 앨범 묶음 (Cover Art Archive release-group) */
   releaseGroupId?: string;
+  /** 발매마다 상태 (Official·Promotion·Bootleg 등). 검색 응답에서만 */
+  statuses?: string[];
+  /** 발매마다 release-group 부가 유형 (Spokenword 등). 검색 응답에서만 */
+  secondaryTypes?: string[][];
+  /** artist-credit의 표기 이름 (가수 칩용) */
+  artistNames?: string[];
+}
+
+/** 가공 캐시 키. v2: 발매 상태·부가 유형·가수 이름 추가 (이전 항목은 다시 받는다) */
+function recKey(id: string): string {
+  return `rec2:${id}`;
+}
+
+/** 검색 응답(rid·arid) 녹음 → BatchRecording */
+function searchToBatch(r: MbSearchRecording): BatchRecording {
+  const releases = r.releases ?? [];
+  return {
+    id: r.id,
+    title: r.title,
+    artist: creditText(r["artist-credit"]),
+    artistIds: (r["artist-credit"] ?? []).map((c) => c.artist.id),
+    artistNames: (r["artist-credit"] ?? []).map((c) => c.name),
+    disambiguation: r.disambiguation ?? "",
+    length: r.length ?? null,
+    firstReleaseDate: r["first-release-date"] ?? "",
+    isrcs: r.isrcs ?? [],
+    video: !!r.video,
+    releaseGroupId: pickReleaseGroup(releases),
+    statuses: releases.map((x) => x.status ?? ""),
+    secondaryTypes: releases.map((x) => x["release-group"]?.["secondary-types"] ?? []),
+  };
+}
+
+/** 노래가 아닌 트랙 판단에 쓰는 값 (모르는 값은 비워 두면 그 규칙은 건너뛴다) */
+export function nonSongInput(r: BatchRecording | WorkRecording) {
+  const b = r as BatchRecording;
+  return { lengthMs: r.length, statuses: b.statuses, secondaryTypes: b.secondaryTypes };
 }
 
 const RID_BATCH = 25;
@@ -774,7 +805,7 @@ export async function lookupRecordings(ids: string[], opts?: RunOptions): Promis
   const out = new Map<string, BatchRecording>();
   const need: string[] = [];
   for (const id of new Set(ids)) {
-    const hit = derived.get<BatchRecording>(`rec:${id}`);
+    const hit = derived.get<BatchRecording>(recKey(id));
     if (hit) out.set(id, hit);
     else need.push(id);
   }
@@ -787,20 +818,9 @@ export async function lookupRecordings(ids: string[], opts?: RunOptions): Promis
         opts,
       );
       for (const r of res.recordings ?? []) {
-        const rec: BatchRecording = {
-          id: r.id,
-          title: r.title,
-          artist: creditText(r["artist-credit"]),
-          artistIds: (r["artist-credit"] ?? []).map((c) => c.artist.id),
-          disambiguation: r.disambiguation ?? "",
-          length: r.length ?? null,
-          firstReleaseDate: r["first-release-date"] ?? "",
-          isrcs: r.isrcs ?? [],
-          video: !!r.video,
-          releaseGroupId: pickReleaseGroup(r.releases ?? []),
-        };
+        const rec = searchToBatch(r);
         out.set(r.id, rec);
-        derived.set(`rec:${r.id}`, rec);
+        derived.set(recKey(r.id), rec);
       }
     } catch (e) {
       if (opts?.signal?.aborted) throw e;

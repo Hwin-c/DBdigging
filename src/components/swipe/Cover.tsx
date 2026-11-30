@@ -7,11 +7,13 @@ import { findCover } from "@/lib/preview";
 /** Deezer(ISRC) 앨범 이미지 주소 메모리 캐시. 미리듣기 주소는 담지 않는다 */
 const deezerCovers = new Map<string, Promise<string | null>>();
 
-function deezerCover(isrc: string): Promise<string | null> {
-  let p = deezerCovers.get(isrc);
+/** 제목을 주면 버전 표기가 같은 Deezer 결과의 커버만 쓴다 (Inst.·다른 언어 버전 표지 방지) */
+function deezerCover(isrc: string, title?: string): Promise<string | null> {
+  const key = `${isrc}|${title ?? ""}`;
+  let p = deezerCovers.get(key);
   if (!p) {
-    p = findCover(isrc);
-    deezerCovers.set(isrc, p);
+    p = findCover(isrc, title ? { title } : undefined);
+    deezerCovers.set(key, p);
   }
   return p;
 }
@@ -77,7 +79,7 @@ export function Cover({
       return;
     }
     setSrc(null);
-    void deezerCover(isrc!).then((u) => {
+    void deezerCover(isrc!, title).then((u) => {
       if (!live) return;
       if (u) setSrc(u);
       else setIdx((i) => i + 1);
@@ -85,7 +87,7 @@ export function Cover({
     return () => {
       live = false;
     };
-  }, [order, idx, isrc]);
+  }, [order, idx, isrc, title]);
 
   const failed = idx >= order.length;
   const onError = () => {

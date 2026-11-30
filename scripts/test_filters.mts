@@ -1,0 +1,85 @@
+/**
+ * src/lib/filters.ts 규칙 테스트 (네트워크 없음). 실행: npm test
+ * 2026-11-30 사례
+ *  - IU "아이와 나의 바다": Inst. 버전이 재생되고 표지도 달랐다
+ *  - NMIXX "Birthday Wish -Japanese ver.-": 한국어 버전이 재생됨, 발매일 2026-12-09(발매 전)
+ *  - NMIXX "About Music": 18초 말소리, Promotion 발매만, EP + Spokenword
+ * scripts/build_index.py selftest에도 같은 사례가 있다.
+ */
+import {
+  artistChips,
+  baseTitle,
+  isBackingTrack,
+  isNonSong,
+  isUnreleased,
+  isVersionRecording,
+  lengthMatches,
+  matchesRecording,
+  versionTags,
+} from "../src/lib/filters.ts";
+
+let failed = 0;
+let passed = 0;
+function check(name: string, got: unknown, want: unknown) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (ok) passed++;
+  else {
+    failed++;
+    console.log(`FAIL ${name}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+  }
+}
+
+// ── 사례 1: IU "아이와 나의 바다" (MusicBrainz 길이 5:16, Deezer ISRC 조회 제목은 영어 "My sea") ──
+const myBay = { title: "아이와 나의 바다", lengthMs: 316_000 };
+check("아이와 나의 바다: iTunes Inst. 결과 버림", matchesRecording(myBay, { title: "아이와 나의 바다 (Inst.)", lengthMs: 316_000 }), false);
+check("아이와 나의 바다: 원곡 결과 채택", matchesRecording(myBay, { title: "아이와 나의 바다", lengthMs: 315_400 }), true);
+check("아이와 나의 바다: ISRC 조회 영어 제목도 채택 (제목 본문 비교 안 함)", matchesRecording(myBay, { title: "My sea", lengthMs: 316_000 }), true);
+check("아이와 나의 바다: 길이 8초 차이 버림", matchesRecording(myBay, { title: "아이와 나의 바다", lengthMs: 308_000 }), false);
+check("아이와 나의 바다: 원곡은 반주 아님", isBackingTrack("아이와 나의 바다"), false);
+
+// ── 사례 2: NMIXX "Birthday Wish -Japanese ver.-" ──
+const bw = { title: "Birthday Wish -Japanese ver.-" };
+check("Birthday Wish JP: 버전 녹음으로 인식", isVersionRecording(bw.title), true);
+check("Birthday Wish JP: 버전 종류", [...versionTags(bw.title)], ["ja"]);
+check("Birthday Wish JP: 한국어 결과 버림", matchesRecording(bw, { title: "Birthday Wish" }), false);
+check("Birthday Wish JP: 일본어 결과 채택", matchesRecording(bw, { title: "Birthday Wish (Japanese ver.)" }), true);
+check("Birthday Wish JP: Karaoke 결과 버림", matchesRecording(bw, { title: "Birthday Wish (Karaoke Version Originally Performed by NMIXX)" }), false);
+check("Birthday Wish JP: 발매 전 (2026-12-09)", isUnreleased("2026-12-09", "2026-11-30"), true);
+check("Birthday Wish JP: 제목 본문", baseTitle(bw.title), "Birthday Wish");
+check("한국어 원곡은 일본어 결과 버림", matchesRecording({ title: "Birthday Wish" }, { title: "Birthday Wish (Japanese ver.)" }), false);
+
+// ── 사례 3: NMIXX "About Music" ──
+check("About Music: 18초", isNonSong({ lengthMs: 18_000 }), true);
+check("About Music: Promotion 발매만", isNonSong({ statuses: ["Promotion"] }), true);
+check("About Music: EP + Spokenword", isNonSong({ secondaryTypes: [["Spokenword"]] }), true);
+check("보통 곡: 3분 Official 앨범", isNonSong({ lengthMs: 180_000, statuses: ["Official", "Promotion"], secondaryTypes: [[], ["Spokenword"]] }), false);
+check("길이·상태 모름은 통과", isNonSong({}), false);
+
+// ── 버전 표기 형식 확장 ──
+check("～ver.～", isVersionRecording("Song ～ver.～"), true);
+check("전각 괄호 （Japanese ver.）", isVersionRecording("Song（Japanese ver.）"), true);
+check("【Live】", isVersionRecording("Song【Live】"), true);
+check("「Inst.」 반주", isBackingTrack("Song「Inst.」"), true);
+check("Japanese Version (괄호 없음)", isVersionRecording("Song Japanese Version"), true);
+check("(Jpn Ver.)", [...versionTags("Song (Jpn Ver.)")], ["ja"]);
+check("제목 본문 단어는 안 봄 (Karaoke Night)", isBackingTrack("Karaoke Night"), false);
+check("Mr. Chu는 반주 아님", isBackingTrack("Mr. Chu"), false);
+check("하이픈 제목 (Up - Down)은 버전 아님", isVersionRecording("Up - Down"), false);
+
+// ── 발매일·길이 ──
+check("연도만 2026은 이미 나온 것으로", isUnreleased("2026", "2026-11-30"), false);
+check("2027은 발매 전", isUnreleased("2027", "2026-11-30"), true);
+check("날짜 모름", isUnreleased("", "2026-11-30"), false);
+check("길이 4초 차이 통과", lengthMatches(200_000, 204_000), true);
+check("길이 6초 차이 버림", lengthMatches(200_000, 206_000), false);
+check("길이 모르면 통과", lengthMatches(null, 206_000), true);
+
+// ── 가수 칩 ──
+check("IU feat. DEAN (artist-credit)", artistChips("IU feat. DEAN", { credits: ["IU", "DEAN"] }), ["IU", "DEAN"]);
+check("IU feat. DEAN (수만 앎)", artistChips("IU feat. DEAN", { count: 2 }), ["IU", "DEAN"]);
+check("그룹명 안의 & (1명)", artistChips("Earth, Wind & Fire", { count: 1 }), ["Earth, Wind & Fire"]);
+check("A & B (2명)", artistChips("Kenzie & aespa", { count: 2 }), ["Kenzie", "aespa"]);
+check("나눈 수가 다르면 그대로", artistChips("Simon & Garfunkel x Friend", { count: 2 }), ["Simon & Garfunkel x Friend"]);
+
+console.log(`${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);
