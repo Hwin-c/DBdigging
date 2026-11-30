@@ -1,0 +1,9 @@
+{
+  "name": "dbdigging-proxy",
+  "private": true,
+  "type": "module",
+  "description": "Spotify·Genius 중계 (Vercel Functions, Root Directory = proxy). 키는 환경 변수로만. 로컬 테스트: 저장소 루트에서 npx tsx proxy/test.mjs",
+  "engines": {
+    "node": ">=20"
+  }
+}
