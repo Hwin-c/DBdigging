@@ -41,6 +41,8 @@ export interface MbSearchArtist {
   score: number;
   name: string;
   "sort-name": string;
+  /** Person, Group 등 (2026-11-19 "아이유" 검색 응답에서 확인) */
+  type?: string | null;
   aliases?: Array<{ name: string; "sort-name"?: string }>;
 }
 

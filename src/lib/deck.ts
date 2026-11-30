@@ -18,7 +18,9 @@ import {
   type PersonItem,
 } from "./mb/api";
 import { findMedia, youtubeId, type MediaResult, type PreviewResult } from "./preview";
-import { geniusCredits, type GeniusCredits } from "./proxy";
+import { geniusCredits, type GeniusCredits, type GeniusPerson } from "./proxy";
+import { linkGeniusPerson } from "./geniusLink";
+import { roleRank } from "./credits";
 import { getIdxPerson, getIdxWork, IDX_ROLES, isSpecialPurpose, type IdxRep } from "./idx";
 
 /* ───────────── 상수 ───────────── */
@@ -719,6 +721,16 @@ export class Deck {
         role: p.role,
       })),
       isOrigin: true,
+      // 이 곡을 만든 사람: 핵심 크레딧 전원 (시드 인원 MAX_PEOPLE명으로 잘리지 않게)
+      credits: o.credits
+        .filter((c) => c.roles.some(isCoreRole))
+        .map((c) => ({
+          personId: c.artist.id,
+          name: c.artist.name,
+          disambiguation: c.artist.disambiguation,
+          role: c.roles.find(isCoreRole)!,
+          roles: c.roles.filter(isCoreRole),
+        })),
       features: o.features,
       workId: o.workIds[0],
       lengthMs: o.lengthMs,
@@ -750,6 +762,68 @@ export class Deck {
       );
     }
     void this.collect();
+    // MusicBrainz 핵심 크레딧이 0명이면 Genius 크레딧을 MusicBrainz 인물로 연결해 시작 곡 인물로 넣는다
+    if (!o.credits.some((c) => c.roles.some(isCoreRole))) void this.seedFromGenius(o, ctl);
+  }
+
+  /** Genius 인물 → 덱에 넣을 인물 정보 (역할은 작곡·작사·작사·작곡·편곡·프로듀서 중 첫 번째) */
+  private static geniusRole(roles: string[]): string {
+    return [...roles].sort((a, b) => roleRank([a]) - roleRank([b]))[0] ?? "작곡";
+  }
+
+  /**
+   * 시작 곡 크레딧이 MusicBrainz에 없을 때: Genius 인물(최대 MAX_PEOPLE명, 작곡·편곡·작사 순)을 차례로 연결해
+   * 연결된 사람을 시작 곡 인물(비중 ORIGIN)로 넣는다. 가수 축(PERFORMER)보다 앞서므로 카드가 그 사람들 쪽으로 채워진다
+   */
+  private async seedFromGenius(o: Origin, ctl: AbortController) {
+    let g: GeniusCredits;
+    try {
+      g = await geniusCredits({ title: o.title, artist: o.artist, isrc: o.isrc });
+    } catch {
+      return;
+    }
+    if (ctl.signal.aborted || !g.found) return;
+    const order = ["작곡", "작사·작곡", "편곡", "작사", "프로듀서"];
+    const rank = (p: GeniusPerson) => Math.min(...p.roles.map((r) => (order.indexOf(r) + 1 || 99) - 1));
+    const people = [...g.people].sort((a, b) => rank(a) - rank(b)).slice(0, DECK.MAX_PEOPLE);
+    for (const p of people) {
+      const linked = await linkGeniusPerson(p.name, { low: true, signal: ctl.signal });
+      if (ctl.signal.aborted) return;
+      if (!linked || this.people.has(linked.personId)) {
+        this.emit(); // 실패도 칩 표시(연결 안 됨)에 반영
+        continue;
+      }
+      const role = Deck.geniusRole(p.roles);
+      this.people.set(linked.personId, {
+        personId: linked.personId,
+        name: linked.name,
+        role,
+        roles: p.roles,
+        weight: WEIGHT.ORIGIN,
+        exhausted: false,
+      });
+      const oc = this.queue.find((c) => c.isOrigin);
+      if (oc && !oc.via.some((v) => v.personId === linked.personId))
+        oc.via.push({ personId: linked.personId, name: linked.name, originRole: role, role });
+      this.exhausted = false;
+      this.requeue();
+      this.emit();
+      void this.collect();
+    }
+  }
+
+  /**
+   * 카드의 Genius 칩을 눌렀을 때: MusicBrainz 인물로 연결되면 그 사람으로 집중·디깅 (따라가는 사람에 합류).
+   * 연결되지 않으면 false
+   */
+  async digGenius(p: { name: string; roles: string[] }, fromTitle?: string): Promise<boolean> {
+    const linked = await linkGeniusPerson(p.name);
+    if (!linked) {
+      this.emit();
+      return false;
+    }
+    this.digPerson({ personId: linked.personId, name: linked.name, role: Deck.geniusRole(p.roles), roles: p.roles }, fromTitle);
+    return true;
   }
 
   /** 넘기기: 시작 곡이 아닌 추천 카드면 데려온 인물 비중 −SKIP */

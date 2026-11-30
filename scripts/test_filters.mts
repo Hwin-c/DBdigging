@@ -17,7 +17,9 @@ import {
   matchesRecording,
   versionTags,
 } from "../src/lib/filters.ts";
-import { mergeCredits, sameName } from "../src/lib/credits.ts";
+import { looseSameName, mergeCredits, sameName } from "../src/lib/credits.ts";
+import { candidateNames } from "../src/lib/geniusLink.ts";
+import { artistInQuery, titleIsQuery } from "../src/lib/startSearch.ts";
 
 let failed = 0;
 let passed = 0;
@@ -101,6 +103,40 @@ const merged = mergeCredits(mbM, [
 check("같은 사람·같은 역할은 MusicBrainz 칩에 합침", merged.mb.map((m) => m.alsoGenius), [true, true]);
 check("Genius에만 있는 사람·다른 역할은 따로", merged.geniusOnly.map((g) => g.name), ["Kenzie", "Ryan S. Jhun"]);
 check("MusicBrainz 0명이면 Genius 인물만", mergeCredits([], [{ name: "A", url: null, roles: ["작곡"] }]).geniusOnly.length, 1);
+
+// ── [2] 같은 사람 중복 (같은 곡·역할이 겹칠 때만): Flu (IU) 사례 ──
+check("철자 차이 Zaccariah ↔ Zachariah Palmer", looseSameName("Zaccariah Palmer", "Zachariah Palmer"), true);
+check("이름만 Madilyn ↔ Madilyn Bailey", looseSameName("Madilyn", "Madilyn Bailey"), true);
+check("짧은 이름은 편집 거리로 묶지 않음 (Kenzie ↔ Kenzo)", looseSameName("Kenzie", "Kenzo"), false);
+check("다른 사람 (Mathias Wang ↔ Nick Hahn)", looseSameName("Mathias Wang", "Nick Hahn"), false);
+const flu = mergeCredits(
+  [
+    { personId: "z", name: "Zaccariah Palmer", role: "작곡", roles: ["작곡"] },
+    { personId: "m", name: "Madilyn Bailey", role: "작사·작곡", roles: ["작사·작곡"] },
+    { personId: "i", name: "IU", role: "작사", roles: ["작사"] },
+  ],
+  [
+    { name: "Zachariah Palmer", url: null, roles: ["작곡"] },
+    { name: "Madilyn", url: null, roles: ["작곡"] },
+    { name: "IU (아이유)", url: null, roles: ["작사"] },
+    { name: "Zachariah Palmer", url: null, roles: ["프로듀서"] },
+  ],
+);
+check("Flu: 철자 차이·이름만·한글 병기 모두 MusicBrainz 칩에 합침", flu.mb.map((m) => m.alsoGenius), [true, true, true]);
+check("Flu: 역할이 다른 같은 사람은 따로 (느슨한 규칙은 역할이 겹칠 때만)", flu.geniusOnly.map((g) => `${g.name}:${g.roles}`), ["Zachariah Palmer:프로듀서"]);
+
+// ── [1] Genius 인물 → MusicBrainz 연결 후보 이름 ──
+check("후보 이름: 가운데 이니셜 빼기", candidateNames("Ryan S. Jhun"), ["Ryan S. Jhun", "Ryan Jhun"]);
+check("후보 이름: 한글 (로마자)", candidateNames("최보라 (Choi Bo Ra)"), ["최보라 (Choi Bo Ra)", "최보라", "Choi Bo Ra"]);
+
+// ── [4] 시작 화면 정렬 ──
+const t = (name: string, artists: Array<[string, string?]>) => ({
+  id: name, name, artists: artists.map(([n, e], i) => ({ id: String(i), name: n, nameEn: e })),
+  album: { name: "", release_date: "", image: null }, isrc: null, duration_ms: 0,
+});
+check("밤편지 IU ↔ 아이유(nameEn IU)", artistInQuery(t("밤편지", [["아이유", "IU"]]), "밤편지 IU"), true);
+check("가수 없는 질의: 제목이 같은 곡", titleIsQuery(t("Love Is Lonely", [["NMIXX"]]), "love is lonely"), true);
+check("가수 없는 질의: 다른 곡", titleIsQuery(t("Run For Roses", [["NMIXX"]]), "love is lonely"), false);
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

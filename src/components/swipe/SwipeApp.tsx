@@ -363,6 +363,7 @@ export function SwipeApp() {
                 onFocus={(id) => focus(id)}
                 onDig={(p) => deckRef.current?.digPerson(p, card.title)}
                 onSinger={(i, name) => void deckRef.current?.digSinger(card, i, name)}
+                onGeniusDig={(g) => deckRef.current?.digGenius(g, card.title) ?? Promise.resolve(false)}
               />
             )}
 

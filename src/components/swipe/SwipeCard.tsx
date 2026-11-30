@@ -14,13 +14,17 @@ import {
   type Via,
 } from "@/lib/deck";
 import { similarity } from "@/lib/audio";
-import { mergeCredits } from "@/lib/credits";
+import { mergeCredits, roleRank } from "@/lib/credits";
+import { linkedNow } from "@/lib/geniusLink";
+import { spotifyTrackFor, spotifyTrackUrl } from "@/lib/proxy";
 import { artistChips } from "@/lib/filters";
 import { player } from "@/lib/preview";
 import { Cover } from "./Cover";
 import { SWIPE, dragIntent, useSwipe, type DragState, type SwipeDir } from "./useSwipe";
 
 const HINT: Record<SwipeDir, string> = { left: "넘기기", right: "담기" };
+/** 연결 안 된 Genius 칩은 이만큼만 보이고 나머지는 "+N명" */
+const GENIUS_VISIBLE = 4;
 
 /**
  * LP 한 장: 커버(슬리브) 뒤에 레코드가 숨어 있다가, 재생하면 오른쪽으로 빠져나와 돈다.
@@ -194,6 +198,7 @@ export function SwipeCard({
   onFocus,
   onDig,
   onSinger,
+  onGeniusDig,
 }: {
   card: DeckCard;
   /** 시작 곡 소리 특성 */
@@ -212,6 +217,8 @@ export function SwipeCard({
   onDig: (p: CardPerson) => void;
   /** 가수 칩을 누르면 가수 축(그 가수가 부른 다른 곡). index: artist-credit 순서 */
   onSinger: (index: number, name: string) => void;
+  /** Genius 칩: MusicBrainz 인물로 연결해 디깅. 연결 못 하면 false */
+  onGeniusDig: (g: { name: string; roles: string[] }) => Promise<boolean>;
 }) {
   const { drag, handlers } = useSwipe({ onSwipe, onTap });
   const playing = status === "playing";
@@ -247,10 +254,48 @@ export function SwipeCard({
     makers,
     (genius?.people ?? []).map((p) => ({ name: p.name, url: p.url, roles: p.roles })),
   );
+  // Genius에만 있는 사람: 연결된 사람이 이미 MusicBrainz 칩이면 빼고, 역할 순서(작곡·작사·편곡·프로듀서)로
+  const makerIds = new Set(makers.map((m) => m.personId));
+  const geniusOnly = merged.geniusOnly
+    .filter((g) => {
+      const l = linkedNow(g.name);
+      return !(l && makerIds.has(l.personId));
+    })
+    .sort((a, b) => roleRank(a.roles) - roleRank(b.roles));
+  const [showAllGenius, setShowAllGenius] = useState(false);
+  const [linking, setLinking] = useState<string | null>(null);
+  const [linkFail, setLinkFail] = useState<{ name: string; url: string | null } | null>(null);
+  const visibleGenius = showAllGenius ? geniusOnly : geniusOnly.slice(0, GENIUS_VISIBLE);
+  const geniusRole = (roles: string[]) => [...roles].sort((a, b) => roleRank([a]) - roleRank([b]))[0] ?? "작곡";
+  const pressGenius = async (g: { name: string; url: string | null; roles: string[] }) => {
+    if (linking) return;
+    setLinkFail(null);
+    setLinking(g.name);
+    const ok = await onGeniusDig(g);
+    setLinking(null);
+    if (!ok) setLinkFail({ name: g.name, url: g.url });
+  };
+  // Spotify 위젯: 누를 때만 곡 ID를 받는다. 카드가 바뀌면(컴포넌트가 새로 그려지면) 닫힌다
+  const [spotifyId, setSpotifyId] = useState<string | null | undefined>(undefined);
+  const [spotifyOpen, setSpotifyOpen] = useState(false);
+  const [spotifyLoading, setSpotifyLoading] = useState(false);
+  const openSpotify = async () => {
+    player.stop(); // 기존 미리듣기는 멈춘다
+    setSpotifyOpen(true);
+    if (spotifyId !== undefined) return;
+    setSpotifyLoading(true);
+    try {
+      setSpotifyId(await spotifyTrackFor({ isrc: card.isrc, title: card.title, artist: card.artist }));
+    } catch {
+      setSpotifyId(null);
+    } finally {
+      setSpotifyLoading(false);
+    }
+  };
   const q = encodeURIComponent(`${card.title} ${card.artist}`);
   const ytSearch = `https://www.youtube.com/results?search_query=${q}`;
   // Spotify는 API 없이 검색 주소만 연다 (개발 모드 제한, 키를 브라우저에 둘 수 없음)
-  const spotify = `https://open.spotify.com/search/${q}`;
+  const spotify = spotifyId ? spotifyTrackUrl(spotifyId) : `https://open.spotify.com/search/${q}`;
   // Apple Music: iTunes 미리듣기면 그 곡 페이지, 아니면 검색
   const apple =
     card.preview?.source === "itunes" && card.preview.link ? card.preview.link : `https://music.apple.com/search?term=${q}`;
@@ -331,20 +376,65 @@ export function SwipeCard({
                 </button>
               </li>
             ))}
-            {merged.geniusOnly.map((g) => (
-              <li key={`g-${g.name}`}>
-                <a
-                  href={g.url ?? genius?.genius.url ?? "https://genius.com"}
-                  target="_blank"
-                  rel="noreferrer"
-                  title={`${g.name} (Genius 크레딧, Genius 인물 페이지)`}
-                  className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-dashed border-[#C4C4C8] px-3 text-[13px] text-[#6E6E73] hover:border-[#6E6E73]"
+            {visibleGenius.map((g) => {
+              const linked = linkedNow(g.name);
+              const on = !!linked && focusId === linked.personId;
+              return (
+                <li key={`g-${g.name}`} className="inline-flex items-center gap-0.5">
+                  {linked ? (
+                    // 연결됨: MusicBrainz 칩과 똑같이 그 사람으로 파기
+                    <button
+                      type="button"
+                      onClick={() => onDig({ personId: linked.personId, name: linked.name, role: geniusRole(g.roles), roles: g.roles })}
+                      aria-pressed={on}
+                      title="Genius 크레딧, MusicBrainz 인물과 연결됨"
+                      className={clsx(
+                        "min-h-[32px] rounded-full border px-3 text-[13px]",
+                        on ? "border-black bg-black text-white" : "border-[#B4B4B8] text-black hover:border-black",
+                      )}
+                    >
+                      {g.name} <span className={on ? "text-[#D4D4D4]" : "text-[#9A9A9E]"}>{g.roles.join("·")}</span>
+                    </button>
+                  ) : (
+                    // 아직 연결 전·연결 실패: 누르면 MusicBrainz 인물 찾기 → 찾으면 그 사람으로 파기
+                    <button
+                      type="button"
+                      onClick={() => void pressGenius(g)}
+                      aria-busy={linking === g.name}
+                      title={`${g.name} (Genius 크레딧) - 누르면 MusicBrainz에서 찾아 파기`}
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-dashed border-[#C4C4C8] px-3 text-[13px] text-[#6E6E73] hover:border-[#6E6E73]"
+                    >
+                      {g.name} <span className="text-[#9A9A9E]">{g.roles.join("·")}</span>
+                      {linking === g.name ? (
+                        <Loader2 className="ml-0.5 h-3 w-3 animate-spin motion-reduce:animate-none" aria-label="연결 중" />
+                      ) : (
+                        <span className="ml-0.5 text-[10px] font-semibold uppercase tracking-[0.02em] text-[#B4B4B8]">Genius</span>
+                      )}
+                    </button>
+                  )}
+                  <a
+                    href={g.url ?? genius?.genius.url ?? "https://genius.com"}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`${g.name} Genius에서 보기`}
+                    className="flex h-8 w-6 items-center justify-center text-[#B4B4B8] hover:text-black"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </li>
+              );
+            })}
+            {!showAllGenius && geniusOnly.length > GENIUS_VISIBLE && (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => setShowAllGenius(true)}
+                  className="min-h-[32px] rounded-full border border-dashed border-[#C4C4C8] px-3 text-[13px] text-[#6E6E73] hover:border-[#6E6E73]"
                 >
-                  {g.name} <span className="text-[#9A9A9E]">{g.roles.join("·")}</span>
-                  <span className="ml-0.5 text-[10px] font-semibold uppercase tracking-[0.02em] text-[#B4B4B8]">Genius</span>
-                </a>
+                  +{geniusOnly.length - GENIUS_VISIBLE}명
+                </button>
               </li>
-            ))}
+            )}
             {singers.map((name, i) => {
               const on = !!focusId && focusId === (card.artistIds?.[i] ?? (i === 0 ? card.primaryArtist : undefined));
               return (
@@ -365,6 +455,19 @@ export function SwipeCard({
               );
             })}
           </ul>
+          {linkFail && (
+            <p role="status" className="mt-2 text-[12px] text-black">
+              MusicBrainz에서 이 사람을 찾지 못했어요{" "}
+              <a
+                href={linkFail.url ?? genius?.genius.url ?? "https://genius.com"}
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2"
+              >
+                Genius에서 보기
+              </a>
+            </p>
+          )}
           <p className="mt-2 text-[11px] text-[#9A9A9E]">
             크레딧 출처: MusicBrainz
             {genius && (
@@ -416,13 +519,39 @@ export function SwipeCard({
           </p>
         )}
 
-        {/* 재생 순서: Deezer → iTunes (미리듣기 버튼) → YouTube 임베드 → 아래 검색 링크 */}
+        {/* 재생 순서: Deezer → iTunes (미리듣기 버튼) → Spotify 위젯 → YouTube 임베드 → 아래 검색 링크 */}
         {noPreview && (
           <div className="mt-3">
-            <p className="text-[13px] text-[#6E6E73]">미리듣기 없음{card.yt ? "" : ", 아래에서 찾아 들어 보세요"}</p>
-            {card.yt && (
+            <p className="text-[13px] text-[#6E6E73]">미리듣기 없음</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {!spotifyOpen && (
+                <button
+                  type="button"
+                  onClick={() => void openSpotify()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-black px-4 text-[13px] font-semibold text-white"
+                >
+                  <Play className="h-3.5 w-3.5" /> Spotify로 듣기
+                </button>
+              )}
+              {card.yt && <YouTubeEmbed id={card.yt} title={card.title} />}
+            </div>
+            {spotifyOpen && (
               <div className="mt-2">
-                <YouTubeEmbed id={card.yt} title={card.title} />
+                {spotifyLoading ? (
+                  <p className="text-[13px] text-[#6E6E73]">Spotify에서 찾는 중</p>
+                ) : spotifyId ? (
+                  <iframe
+                    src={`https://open.spotify.com/embed/track/${spotifyId}`}
+                    title={`${card.title} - Spotify`}
+                    width="100%"
+                    height={152}
+                    loading="lazy"
+                    allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                    className="rounded-[12px] border-0"
+                  />
+                ) : (
+                  <p className="text-[13px] text-[#6E6E73]">Spotify에서 이 곡을 찾지 못했어요. 아래에서 찾아 들어 보세요</p>
+                )}
               </div>
             )}
           </div>
