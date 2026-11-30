@@ -25,6 +25,12 @@ export interface IdxRep {
   /** 같은 녹음의 ISRC 목록, 이른 발매 순 최대 3개 (대표와 같으면 생략) */
   is?: string[];
   y?: number;
+  /** 녹음 길이 (초, 반올림). 미리듣기 결과 길이 검사용 */
+  l?: number;
+  /** YouTube 영상 ID (MusicBrainz 연결, 최대 1개) */
+  yt?: string;
+  /** artist-credit 수 (2명 이상일 때만). 가수 칩을 나눌 때 그룹명 안의 &와 구분 */
+  n?: number;
 }
 
 export interface IdxWork {

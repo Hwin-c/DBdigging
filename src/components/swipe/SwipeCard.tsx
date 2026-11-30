@@ -1,6 +1,7 @@
 "use client";
 import clsx from "clsx";
 import { ExternalLink, Loader2, Pause, Play } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { AudioFeatures } from "@/lib/audio";
 import {
   PERFORMER_ROLE,
@@ -13,6 +14,8 @@ import {
   type Via,
 } from "@/lib/deck";
 import { similarity } from "@/lib/audio";
+import { artistChips } from "@/lib/filters";
+import { player } from "@/lib/preview";
 import { Cover } from "./Cover";
 import { SWIPE, dragIntent, useSwipe, type DragState, type SwipeDir } from "./useSwipe";
 
@@ -79,47 +82,102 @@ function Sleeve({
   );
 }
 
-/** 이유 문장. 인물 이름은 눌러서 집중할 수 있는 버튼 */
+/**
+ * 이유 문장 묶기: 같은 역할·같은 출처(시작 곡과 같은 역할, 같은 담은 곡에서 만남)인 이유는 한 줄로.
+ * 예: "Kenzie 작곡 · 시작 곡과 같은 작곡" + "JSONG 작곡 · 시작 곡과 같은 작곡" → "Kenzie·JSONG 작곡 · 시작 곡과 같은 작곡"
+ */
+function groupVias(vias: Via[]): Via[][] {
+  const groups = new Map<string, Via[]>();
+  const seen = new Set<string>();
+  for (const v of vias) {
+    if (seen.has(v.personId)) continue; // 같은 사람이 두 번 들어온 경우
+    seen.add(v.personId);
+    const key = `${v.role}|${v.originRole}|${v.fromTitle ?? ""}`;
+    groups.set(key, [...(groups.get(key) ?? []), v]);
+  }
+  return [...groups.values()];
+}
+
+/** 이유 문장 (묶인 사람들). 이름은 눌러서 집중할 수 있는 버튼 */
 function Reason({
-  v,
+  vias,
   isOrigin,
-  focused,
+  focusId,
   onFocus,
 }: {
-  v: Via;
+  vias: Via[];
   isOrigin?: boolean;
-  focused: boolean;
+  focusId: string | null;
   onFocus: (id: string) => void;
 }) {
-  const text = reasonText(v, isOrigin);
-  const prefix = v.fromTitle && !isOrigin ? `${v.fromTitle}에서 만난 ` : "";
-  const i = text.indexOf(v.name, prefix.length);
-  const name = (
-    <button
-      type="button"
-      onClick={() => onFocus(v.personId)}
-      aria-pressed={focused}
-      title={focused ? `${v.name} 집중 해제` : `${v.name}에게 집중`}
-      className={clsx(
-        "rounded-full font-semibold underline decoration-[#C4C4C8] underline-offset-[3px] hover:decoration-black",
-        focused && "bg-black px-1.5 text-white no-underline",
-      )}
-    >
-      {v.name}
-    </button>
-  );
+  // 조사는 마지막 이름에 맞춘다 ("Kenzie·no2zcat이")
+  const last = vias[vias.length - 1];
+  const text = reasonText(last, isOrigin);
+  const prefix = last.fromTitle && !isOrigin ? `${last.fromTitle}에서 만난 ` : "";
+  const i = text.indexOf(last.name, prefix.length);
+  const names = vias.map((v, k) => {
+    const focused = focusId === v.personId;
+    return (
+      <span key={v.personId}>
+        {k > 0 && "·"}
+        <button
+          type="button"
+          onClick={() => onFocus(v.personId)}
+          aria-pressed={focused}
+          title={focused ? `${v.name} 집중 해제` : `${v.name}에게 집중`}
+          className={clsx(
+            "rounded-full font-semibold underline decoration-[#C4C4C8] underline-offset-[3px] hover:decoration-black",
+            focused && "bg-black px-1.5 text-white no-underline",
+          )}
+        >
+          {v.name}
+        </button>
+      </span>
+    );
+  });
   return (
     <span className="inline-block rounded-full border border-[#E5E5E5] px-3 py-1.5 text-[13px] leading-[1.6] text-black">
       {i >= 0 ? (
         <>
           {text.slice(0, i)}
-          {name}
-          {text.slice(i + v.name.length)}
+          {names}
+          {text.slice(i + last.name.length)}
         </>
       ) : (
         text
       )}
     </span>
+  );
+}
+
+/** YouTube 공식 임베드 (youtube-nocookie). 누를 때만 불러오고, 열면 미리듣기는 멈춘다 */
+function YouTubeEmbed({ id, title }: { id: string; title: string }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [id]);
+  if (!open)
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          player.stop();
+          setOpen(true);
+        }}
+        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-black px-4 text-[13px] font-semibold text-white"
+      >
+        <Play className="h-3.5 w-3.5" /> YouTube로 듣기
+      </button>
+    );
+  return (
+    <div className="aspect-video w-full overflow-hidden rounded-[3px] bg-black">
+      <iframe
+        className="h-full w-full"
+        src={`https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0`}
+        title={`${title} - YouTube`}
+        allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+        referrerPolicy="strict-origin-when-cross-origin"
+        allowFullScreen
+      />
+    </div>
   );
 }
 
@@ -151,8 +209,8 @@ export function SwipeCard({
   onFocus: (personId: string) => void;
   /** '이 곡을 만든 사람'을 누르면 그 사람으로 파기 */
   onDig: (p: CardPerson) => void;
-  /** 가수를 누르면 가수 축(그 가수가 부른 다른 곡) */
-  onSinger: () => void;
+  /** 가수 칩을 누르면 가수 축(그 가수가 부른 다른 곡). index: artist-credit 순서 */
+  onSinger: (index: number, name: string) => void;
 }) {
   const { drag, handlers } = useSwipe({ onSwipe, onTap });
   const playing = status === "playing";
@@ -182,9 +240,16 @@ export function SwipeCard({
     card.via
       .filter((v) => v.role !== PERFORMER_ROLE)
       .map((v) => ({ personId: v.personId, name: v.name, disambiguation: v.disambiguation, role: v.role, roles: [v.role] }));
-  const yt = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${card.title} ${card.artist}`)}`;
+  const q = encodeURIComponent(`${card.title} ${card.artist}`);
+  const ytSearch = `https://www.youtube.com/results?search_query=${q}`;
   // Spotify는 API 없이 검색 주소만 연다 (개발 모드 제한, 키를 브라우저에 둘 수 없음)
-  const spotify = `https://open.spotify.com/search/${encodeURIComponent(`${card.title} ${card.artist}`)}`;
+  const spotify = `https://open.spotify.com/search/${q}`;
+  // Apple Music: iTunes 미리듣기면 그 곡 페이지, 아니면 검색
+  const apple =
+    card.preview?.source === "itunes" && card.preview.link ? card.preview.link : `https://music.apple.com/search?term=${q}`;
+  // 가수 칩: "IU feat. DEAN" → IU, DEAN (artist-credit 기준, 그룹명 안의 &는 나누지 않음)
+  const singers = artistChips(card.artist, { credits: card.artistNames, count: card.artistCount });
+  const reasonGroups = groupVias(card.via);
 
   return (
     <article
@@ -233,9 +298,9 @@ export function SwipeCard({
           {card.contrast && (
             <li className="rounded-full bg-black px-3 py-1.5 text-[13px] text-white">같은 사람, 다른 분위기</li>
           )}
-          {card.via.map((v) => (
-            <li key={v.personId}>
-              <Reason v={v} isOrigin={card.isOrigin} focused={focusId === v.personId} onFocus={onFocus} />
+          {reasonGroups.map((g) => (
+            <li key={g.map((v) => v.personId).join("|")}>
+              <Reason vias={g} isOrigin={card.isOrigin} focusId={focusId} onFocus={onFocus} />
             </li>
           ))}
         </ul>
@@ -259,21 +324,34 @@ export function SwipeCard({
                 </button>
               </li>
             ))}
-            <li>
-              <button
-                type="button"
-                onClick={onSinger}
-                aria-pressed={focusId === card.primaryArtist}
-                title={`${card.artist}가 부른 다른 곡 파기`}
-                className={clsx(
-                  "min-h-[32px] rounded-full border px-3 text-[13px]",
-                  focusId === card.primaryArtist ? "border-black bg-black text-white" : "border-[#E5E5E5] text-black hover:border-black",
-                )}
-              >
-                {card.artist} <span className={focusId === card.primaryArtist ? "text-[#D4D4D4]" : "text-[#9A9A9E]"}>가수</span>
-              </button>
-            </li>
+            {singers.map((name, i) => {
+              const on = !!focusId && focusId === (card.artistIds?.[i] ?? (i === 0 ? card.primaryArtist : undefined));
+              return (
+                <li key={`${name}-${i}`}>
+                  <button
+                    type="button"
+                    onClick={() => onSinger(i, name)}
+                    aria-pressed={on}
+                    title={`${name}가 부른 다른 곡 파기`}
+                    className={clsx(
+                      "min-h-[32px] rounded-full border px-3 text-[13px]",
+                      on ? "border-black bg-black text-white" : "border-[#E5E5E5] text-black hover:border-black",
+                    )}
+                  >
+                    {name} <span className={on ? "text-[#D4D4D4]" : "text-[#9A9A9E]"}>가수</span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
+          <a
+            href={`https://musicbrainz.org/recording/${card.id}`}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-2 inline-block text-[11px] text-[#9A9A9E] underline underline-offset-2 hover:text-black"
+          >
+            크레딧이 틀렸나요? MusicBrainz에서 고치기
+          </a>
         </section>
 
         {level && (
@@ -306,52 +384,35 @@ export function SwipeCard({
           </p>
         )}
 
+        {/* 재생 순서: Deezer → iTunes (미리듣기 버튼) → YouTube 임베드 → 아래 검색 링크 */}
         {noPreview && (
           <div className="mt-3">
-            <p className="text-[13px] text-[#6E6E73]">미리듣기 없음</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {[
-                { href: yt, label: "YouTube에서 찾기" },
-                { href: spotify, label: "Spotify에서 찾기" },
-              ].map((l) => (
-                <a
-                  key={l.label}
-                  href={l.href}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-[#D4D4D4] px-4 text-[13px] text-black hover:border-black"
-                >
-                  {l.label} <ExternalLink className="h-3 w-3" />
-                </a>
-              ))}
-            </div>
+            <p className="text-[13px] text-[#6E6E73]">미리듣기 없음{card.yt ? "" : ", 아래에서 찾아 들어 보세요"}</p>
+            {card.yt && (
+              <div className="mt-2">
+                <YouTubeEmbed id={card.yt} title={card.title} />
+              </div>
+            )}
           </div>
         )}
 
+        {/* 듣기 링크만: Spotify · Apple Music · YouTube 검색 */}
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-[#6E6E73]">
-          {card.preview?.link && (
+          {[
+            { href: spotify, label: "Spotify" },
+            { href: apple, label: "Apple Music" },
+            { href: ytSearch, label: "YouTube" },
+          ].map((l) => (
             <a
-              href={card.preview.link}
+              key={l.label}
+              href={l.href}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 hover:text-black"
+              className="inline-flex min-h-[32px] items-center gap-1 hover:text-black"
             >
-              {card.preview.source === "deezer" ? "Deezer" : "Apple Music"} <ExternalLink className="h-3 w-3" />
+              {l.label} <ExternalLink className="h-3 w-3" />
             </a>
-          )}
-          {!noPreview && (
-            <a href={yt} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-black">
-              YouTube <ExternalLink className="h-3 w-3" />
-            </a>
-          )}
-          <a
-            href={`https://musicbrainz.org/recording/${card.id}`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 hover:text-black"
-          >
-            MusicBrainz <ExternalLink className="h-3 w-3" />
-          </a>
+          ))}
         </div>
       </div>
     </article>

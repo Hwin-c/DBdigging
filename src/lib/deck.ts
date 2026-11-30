@@ -1,6 +1,6 @@
 import { getFeatures, similarity, type AudioFeatures } from "./audio";
 import { AbortedError } from "./cache";
-import { isBackingTrack } from "./filters";
+import { isBackingTrack, isNonSong, isUnreleased } from "./filters";
 import {
   findIsrcFallback,
   getArtistCredits,
@@ -9,6 +9,7 @@ import {
   getRecordingLite,
   isCoreRole,
   lookupRecordings,
+  nonSongInput,
   normalizeTitle,
   resolveWorkToRecording,
   type ArtistLite,
@@ -16,7 +17,7 @@ import {
   type PersonCredit,
   type PersonItem,
 } from "./mb/api";
-import { findMedia, type MediaResult, type PreviewResult } from "./preview";
+import { findMedia, youtubeId, type MediaResult, type PreviewResult } from "./preview";
 import { getIdxPerson, getIdxWork, IDX_ROLES, isSpecialPurpose, type IdxRep } from "./idx";
 
 /* ───────────── 상수 ───────────── */
@@ -71,6 +72,12 @@ export const WEIGHT = {
   MIN: 0.2,
   /** 집중 중인 인물의 비중 배수 */
   FOCUS: 8,
+  /** 카드가 넘어갈 때마다 비중에 곱하는 값 (집중 중인 사람·'계속' 누른 사람은 제외) */
+  DECAY: 0.7,
+  /** 비중이 이 값(기본값 ORIGIN 기준) 아래로 떨어지면 따라가는 사람 목록에서 뺀다 */
+  DROP_BELOW: 0.25,
+  /** 감쇠로 빼더라도 비중이 큰 사람 이만큼은 남긴다 (모두 빠져 카드가 끊기는 것을 막음) */
+  KEEP_AT_LEAST: 1,
 } as const;
 
 /** 가수 축 역할 이름. 핵심 크레딧(작곡·작사·편곡·프로듀서)이 0명인 곡에서만 쓴다 */
@@ -164,6 +171,12 @@ export interface Origin {
   isrcBorrowed: boolean;
   /** undefined: 확인 중, null: 없음 */
   features?: AudioFeatures | null;
+  /** MusicBrainz 녹음 길이 (ms) */
+  lengthMs?: number | null;
+  /** MusicBrainz에 연결된 YouTube 영상 ID */
+  yt?: string;
+  /** artist-credit 표기 이름 (가수 칩) */
+  artistNames?: string[];
 }
 
 export interface DeckCard {
@@ -192,6 +205,16 @@ export interface DeckCard {
   credits?: CardPerson[];
   /** 색인 작품 조각의 크레딧 [인물 ID, 역할 코드] (credits를 채우기 전 원본) */
   idxCredits?: Array<[string, string]>;
+  /** MusicBrainz 녹음 길이 (ms). 미리듣기 결과 길이 검사에 쓴다 */
+  lengthMs?: number | null;
+  /** YouTube 영상 ID (색인 r.yt 또는 MusicBrainz 연결). Deezer·iTunes 미리듣기가 없을 때 임베드 */
+  yt?: string;
+  /** 가수 칩: artist-credit 표기 이름 (API 카드) */
+  artistNames?: string[];
+  /** 가수 칩: artist-credit 수 (색인 카드, 2명 이상일 때만) */
+  artistCount?: number;
+  /** artist-credit 가수 ID (API 카드). 가수 칩을 눌러 그 가수로 팔 때 쓴다 */
+  artistIds?: string[];
 }
 
 /** 카드에 보이는 '이 곡을 만든 사람' */
@@ -223,6 +246,8 @@ export interface DiggingPerson {
   weight: number;
   /** 이 사람을 만난 담은 곡 (시작 곡 인물이면 없음) */
   fromTitle?: string;
+  /** '계속'을 눌러 감쇠에서 빠진 사람 */
+  pinned?: boolean;
 }
 
 /** 디깅 경로: 곡과 사람이 번갈아 */
@@ -365,6 +390,9 @@ export async function loadOrigin(id: string): Promise<Origin> {
     isrc,
     isrcBorrowed,
     features: isrc ? undefined : null,
+    lengthMs: d.length,
+    yt: d.youtube.map(youtubeId).find((x): x is string => !!x),
+    artistNames: d.artists.map((a) => a.name),
   };
 }
 
@@ -470,6 +498,17 @@ function weightedPick<T>(items: T[], w: (t: T) => number): T | undefined {
   return items[items.length - 1];
 }
 
+/** 미리듣기 조회에 쓰는 카드 정보 */
+type PreviewTarget = {
+  id: string;
+  isrc?: string;
+  isrcs?: string[];
+  title: string;
+  artist: string;
+  workId?: string;
+  lengthMs?: number | null;
+};
+
 interface PersonState {
   personId: string;
   name: string;
@@ -504,6 +543,8 @@ export class Deck {
   private people = new Map<string, PersonState>();
   private path: PathStep[] = [];
   private focusId: string | null = null;
+  /** '계속'을 누른 사람: 감쇠하지 않는다 */
+  private pinned = new Set<string>();
   private mode: SoundMode = "similar";
   private joined: { names: string[]; n: number } | null = null;
   private notice: { text: string; n: number } | null = null;
@@ -566,6 +607,7 @@ export class Deck {
           disambiguation: p.disambiguation,
           weight: p.weight,
           fromTitle: p.fromTitle,
+          pinned: this.pinned.has(p.personId),
         }))
         .sort((a, b) => b.weight - a.weight),
       path: this.path.map((s) =>
@@ -625,6 +667,7 @@ export class Deck {
     this.people = new Map();
     this.path = [];
     this.focusId = null;
+    this.pinned = new Set();
     this.joined = null;
     this.notice = null;
     this.recentArtists = [];
@@ -675,6 +718,10 @@ export class Deck {
       isOrigin: true,
       features: o.features,
       workId: o.workIds[0],
+      lengthMs: o.lengthMs,
+      yt: o.yt,
+      artistNames: o.artistNames,
+      artistIds: o.artists.map((a) => a.id),
     };
     this.queue = [originCard];
     this.recentArtists = [originCard.primaryArtist];
@@ -825,10 +872,33 @@ export class Deck {
     this.prefetch();
   }
 
+  /**
+   * 카드가 넘어갈 때마다 비중 감쇠 (×DECAY). 집중 중인 사람·'계속' 누른 사람은 제외.
+   * DROP_BELOW 아래로 떨어진 사람은 따라가는 사람 목록에서 뺀다 (비중이 큰 사람 KEEP_AT_LEAST명은 남긴다)
+   */
+  private decay() {
+    const exempt = (id: string) => id === this.focusId || this.pinned.has(id);
+    for (const p of this.people.values()) if (!exempt(p.personId)) p.weight *= WEIGHT.DECAY;
+    const floor = WEIGHT.DROP_BELOW * WEIGHT.ORIGIN;
+    const ranked = [...this.people.values()].sort((a, b) => b.weight - a.weight);
+    const keep = new Set(ranked.slice(0, WEIGHT.KEEP_AT_LEAST).map((p) => p.personId));
+    for (const p of ranked) {
+      if (p.weight < floor && !exempt(p.personId) && !keep.has(p.personId)) this.people.delete(p.personId);
+    }
+  }
+
+  /** '계속': 이 사람은 감쇠하지 않는다 (다시 누르면 해제) */
+  pin(personId: string) {
+    if (this.pinned.has(personId)) this.pinned.delete(personId);
+    else if (this.people.has(personId)) this.pinned.add(personId);
+    this.emit();
+  }
+
   /** 맨 앞 카드 처리. 이미 본 곡으로 기록하고 다음 카드로 */
   private advance(): DeckCard | undefined {
     const card = this.queue.shift();
     if (card) this.markSeen(card.id);
+    this.decay();
     if (this.releaseFocusIfDone()) return card;
     this.fillQueue();
     this.prefetch();
@@ -1059,7 +1129,7 @@ export class Deck {
         artist: r.a,
         artistIds: [],
         disambiguation: "",
-        length: null,
+        length: r.l ? r.l * 1000 : null,
         firstReleaseDate: r.y ? String(r.y) : "",
         isrcs: [...new Set([...(r.is ?? []), ...(r.i ? [r.i] : [])])],
         video: false,
@@ -1095,6 +1165,8 @@ export class Deck {
       const r = recs.get(id);
       if (!r || r.video || r.id === origin.id || this.seen.has(r.id)) continue;
       if (isBackingTrack(r.title, r.disambiguation)) continue;
+      // 노래가 아닌 트랙(60초 미만, 홍보·부틀렉만, Spokenword 등)과 아직 발매 전인 녹음은 카드로 만들지 않는다
+      if (isNonSong(nonSongInput(r)) || isUnreleased(r.firstReleaseDate)) continue;
       const key = normalizeTitle(x.it.title);
       const rkey = normalizeTitle(r.title) || key;
       if (this.titles.has(rkey) || this.titles.has(key)) {
@@ -1116,6 +1188,11 @@ export class Deck {
         features: r.isrcs[0] ? undefined : null,
         workId: x.it.kind === "work" ? x.it.id : undefined,
         idxCredits: (x.it as QItem).credits,
+        lengthMs: r.length,
+        yt: (x.it as QItem).rep?.yt,
+        artistNames: r.artistNames,
+        artistCount: (x.it as QItem).rep?.n,
+        artistIds: r.artistIds.length ? r.artistIds : undefined,
       };
       this.pool.push(card);
       this.loadFeatures(card);
@@ -1285,7 +1362,7 @@ export class Deck {
   }
 
   /** 곡 하나의 미리듣기 조회. 같은 곡은 한 번만 받고, 결과는 대기열·후보의 같은 id 카드에 모두 넣는다 */
-  private fetchPreview(c: { id: string; isrc?: string; isrcs?: string[]; title: string; artist: string; workId?: string }): Promise<PreviewResult | null> {
+  private fetchPreview(c: PreviewTarget): Promise<PreviewResult | null> {
     let p = this.previews.get(c.id);
     if (!p) {
       p = findMedia({
@@ -1293,6 +1370,7 @@ export class Deck {
         isrcs: c.isrcs,
         title: c.title,
         artist: c.artist,
+        lengthMs: c.lengthMs,
         // 영문 별칭은 앞쪽 카드에서 다른 방법이 모두 실패했을 때만 (MusicBrainz 1회, 캐시)
         aliases: () => getEnglishAliases({ workId: c.workId, recordingId: c.id }, { low: true }),
       })
@@ -1316,7 +1394,7 @@ export class Deck {
   private quickPreview(card: DeckCard) {
     if (!card.isrc || card.preview !== undefined || this.quickChecked.has(card.id)) return;
     this.quickChecked.add(card.id);
-    void findMedia({ isrc: card.isrc, isrcs: card.isrcs, title: card.title, artist: card.artist, quick: true }).then((m) => {
+    void findMedia({ isrc: card.isrc, isrcs: card.isrcs, title: card.title, artist: card.artist, lengthMs: card.lengthMs, quick: true }).then((m) => {
       if (m.cover && !card.cover) card.cover = m.cover;
       if (m.preview && card.preview === undefined) card.preview = m.preview;
       this.fillQueue();
@@ -1367,15 +1445,19 @@ export class Deck {
     this.focus(p.personId);
   }
 
-  /** 카드의 가수를 눌러 가수 축으로 파기: 그 가수가 부른 다른 곡. 사용자가 직접 고른 경우에만 쓴다 */
-  async digSinger(card: DeckCard) {
+  /**
+   * 카드의 가수를 눌러 가수 축으로 파기: 그 가수가 부른 다른 곡. 사용자가 직접 고른 경우에만 쓴다.
+   * index: 가수 칩 순서 (artist-credit 순서), name: 칩에 보인 이름
+   */
+  async digSinger(card: DeckCard, index = 0, name?: string) {
     const ctl = this.ctl;
     if (!ctl) return;
-    let id = /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(card.primaryArtist) ? card.primaryArtist : undefined;
+    const isId = (x?: string) => !!x && /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(x);
+    let id = card.artistIds?.[index] ?? (index === 0 && isId(card.primaryArtist) ? card.primaryArtist : undefined);
     if (!id) {
       try {
         // 색인 카드는 가수 ID가 없어 이때만 녹음을 한 번 조회한다
-        id = (await getRecordingLite(card.id, { low: true, signal: ctl.signal })).artistIds[0];
+        id = (await getRecordingLite(card.id, { low: true, signal: ctl.signal })).artistIds[index];
       } catch {
         return;
       }
@@ -1384,7 +1466,7 @@ export class Deck {
     if (!this.people.has(id)) {
       this.people.set(id, {
         personId: id,
-        name: card.artist,
+        name: name ?? card.artist,
         role: PERFORMER_ROLE,
         roles: [PERFORMER_ROLE],
         performer: true,
@@ -1398,7 +1480,7 @@ export class Deck {
   }
 
   /** 재생 버튼·넘길 때 쓰는 미리듣기 조회 (미리 받는 중이면 그 결과를 기다린다) */
-  ensurePreview(card: { id: string; isrc?: string; isrcs?: string[]; title: string; artist: string; workId?: string }): Promise<PreviewResult | null> {
+  ensurePreview(card: PreviewTarget): Promise<PreviewResult | null> {
     return this.fetchPreview(card);
   }
 }

@@ -18,7 +18,16 @@ function dotSize(weight: number) {
 /**
  * 디깅 흐름: 경로(곡과 사람이 번갈아) + 지금 파는 사람들(비중 순, 점 크기) + 집중 표시.
  */
-export function DigFlow({ snap, onFocus }: { snap: DeckSnapshot; onFocus: (id: string | null) => void }) {
+export function DigFlow({
+  snap,
+  onFocus,
+  onPin,
+}: {
+  snap: DeckSnapshot;
+  onFocus: (id: string | null) => void;
+  /** '계속': 이 사람은 카드가 넘어가도 비중이 줄지 않는다 */
+  onPin: (id: string) => void;
+}) {
   const pathRef = useRef<HTMLOListElement>(null);
   useEffect(() => {
     const el = pathRef.current?.parentElement;
@@ -112,7 +121,7 @@ export function DigFlow({ snap, onFocus }: { snap: DeckSnapshot; onFocus: (id: s
             {people.map((p) => {
               const on = p.id === snap.focusId;
               return (
-                <li key={p.id}>
+                <li key={p.id} className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
                     onClick={() => onFocus(p.id)}
@@ -130,6 +139,18 @@ export function DigFlow({ snap, onFocus }: { snap: DeckSnapshot; onFocus: (id: s
                       style={{ width: dotSize(p.weight), height: dotSize(p.weight) }}
                     />
                     {p.name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onPin(p.id)}
+                    aria-pressed={!!p.pinned}
+                    title={p.pinned ? `${p.name} 계속 따라가기 해제` : `${p.name} 계속 따라가기 (카드가 넘어가도 비중 유지)`}
+                    className={clsx(
+                      "min-h-[32px] shrink-0 rounded-full px-2 text-[12px]",
+                      p.pinned ? "bg-black text-white" : "text-[#9A9A9E] hover:text-black",
+                    )}
+                  >
+                    계속
                   </button>
                 </li>
               );

@@ -292,7 +292,7 @@ export function SwipeApp() {
 
       {dig && (
         <main className="mx-auto w-full max-w-[520px] px-4 pb-6">
-          <DigFlow snap={snap} onFocus={focus} />
+          <DigFlow snap={snap} onFocus={focus} onPin={(id) => deckRef.current?.pin(id)} />
 
           {/* 소리 방향: 대기열 정렬 기준만 바꾼다 */}
           {origin && (
@@ -362,7 +362,7 @@ export function SwipeApp() {
                 focusId={snap.focusId}
                 onFocus={(id) => focus(id)}
                 onDig={(p) => deckRef.current?.digPerson(p, card.title)}
-                onSinger={() => void deckRef.current?.digSinger(card)}
+                onSinger={(i, name) => void deckRef.current?.digSinger(card, i, name)}
               />
             )}
 
