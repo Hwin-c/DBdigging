@@ -3,7 +3,7 @@ import clsx from "clsx";
 import { Bookmark, Loader2, X } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Deck, SOUND_MODES, modeToast, type DeckCard, type DeckSnapshot } from "@/lib/deck";
+import { Deck, SOUND_MODES, isSpotifyCardId, modeToast, type DeckCard, type DeckNotice, type DeckSnapshot } from "@/lib/deck";
 import { loadNote, saveNote, topPeople, type NoteItem } from "@/lib/note";
 import { player, type PlayerState } from "@/lib/preview";
 import { SourceFooter } from "../dig/SourceFooter";
@@ -22,6 +22,7 @@ const EMPTY: DeckSnapshot = {
   mode: "similar",
   joined: null,
   notice: null,
+  emptyState: null,
   progress: { phase: "idle", done: 0, total: 0 },
   error: null,
 };
@@ -30,6 +31,8 @@ const EMPTY: DeckSnapshot = {
 const JOIN_TOAST_MS = 2600;
 /** 소리 방향을 바꾼 직후 알림 표시 시간 (ms) */
 const MODE_TOAST_MS = 3600;
+/** 버튼이 달린 알림('다시 보기' 등) 표시 시간 (ms) */
+const ACTION_TOAST_MS = 8000;
 /** 시작 화면에 떠 있는 커버 최대 장수 (큰 화면 자리 수) */
 const FLOATING_MAX = 9;
 
@@ -56,11 +59,11 @@ export function SwipeApp() {
   const [snap, setSnap] = useState<DeckSnapshot>(EMPTY);
   const [note, setNote] = useState<NoteItem[]>([]);
   const [leaving, setLeaving] = useState<{ card: DeckCard; dir: SwipeDir; n: number } | null>(null);
-  const [toast, setToast] = useState<{ text: string; n: number } | null>(null);
+  const [toast, setToast] = useState<DeckNotice | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const showToast = useCallback((text: string, ms: number) => {
+  const showToast = useCallback((text: string, ms: number, action?: DeckNotice["action"]) => {
     clearTimeout(toastTimer.current);
-    setToast({ text, n: Date.now() });
+    setToast({ text, n: Date.now(), action });
     toastTimer.current = setTimeout(() => setToast(null), ms);
   }, []);
   /** 한 번이라도 재생했으면 넘길 때 다음 곡을 이어서 재생 */
@@ -104,10 +107,12 @@ export function SwipeApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [joinedN]);
 
-  // 덱의 알림 ("f(x)의 곡을 다 봤어요" 등)
+  // 덱의 알림 ("OO의 곡은 전에 다 봤어요" 등)
   const noticeN = snap.notice?.n ?? 0;
   useEffect(() => {
-    if (snap.notice) showToast(snap.notice.text, MODE_TOAST_MS);
+    if (snap.notice) {
+      showToast(snap.notice.text, snap.notice.action ? ACTION_TOAST_MS : MODE_TOAST_MS, snap.notice.action);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [noticeN]);
 
@@ -244,7 +249,7 @@ export function SwipeApp() {
     });
 
   const focus = useCallback((id: string | null) => deckRef.current?.focus(id), []);
-  const listHref = `/?view=list${origin ? `&rec=${origin.id}` : ""}`;
+  const listHref = `/?view=list${origin && !isSpotifyCardId(origin.id) ? `&rec=${origin.id}` : ""}`;
 
   return (
     <div className="min-h-screen bg-white text-black">
@@ -344,9 +349,29 @@ export function SwipeApp() {
               <div
                 key={toast.n}
                 role="status"
-                className="toast-in pointer-events-none absolute inset-x-0 top-2 z-20 mx-auto w-max max-w-[92%] rounded-2xl bg-black px-4 py-2 text-center text-[13px] font-semibold leading-snug text-white md:text-[14px]"
+                className={clsx(
+                  "toast-in absolute inset-x-0 top-2 z-20 mx-auto w-max max-w-[92%] rounded-2xl bg-black px-4 py-2 text-center text-[13px] font-semibold leading-snug text-white md:text-[14px]",
+                  toast.action ? "pointer-events-auto" : "pointer-events-none",
+                )}
               >
                 {toast.text}
+                {toast.action && (
+                  <>
+                    {" · "}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pid = toast.action!.personId;
+                        clearTimeout(toastTimer.current);
+                        setToast(null);
+                        deckRef.current?.rewatch(pid);
+                      }}
+                      className="underline underline-offset-2"
+                    >
+                      {toast.action.label}
+                    </button>
+                  </>
+                )}
               </div>
             )}
 
@@ -368,7 +393,7 @@ export function SwipeApp() {
               />
             )}
 
-            {!card && !snap.error && snap.progress.phase !== "exhausted" && (
+            {!card && !snap.error && !snap.emptyState && (
               <div className="flex min-h-[420px] flex-col items-center justify-center gap-3 text-center">
                 <div className="aspect-square w-[60%] max-w-[260px] animate-pulse rounded-[3px] bg-[#F2F2F2]" />
                 <p className="flex items-center gap-2 text-[14px] text-[#6E6E73]">
@@ -378,29 +403,54 @@ export function SwipeApp() {
               </div>
             )}
 
-            {!card && snap.progress.phase === "exhausted" && !snap.error && (
+            {!card && snap.emptyState && !snap.error && (
               <div className="flex min-h-[420px] flex-col items-center justify-center gap-3 px-6 text-center">
-                <p className="text-[18px] font-semibold tracking-[-0.02em]">이 사람들의 곡을 다 봤어요</p>
-                <p className="text-[14px] text-[#6E6E73]">
-                  {snap.focusId ? "집중을 풀면 다른 사람 곡이 이어서 나와요." : "다른 곡으로 새로 시작해 보세요."}
-                </p>
-                {snap.focusId ? (
-                  <button
-                    type="button"
-                    onClick={() => focus(null)}
-                    className="mt-2 min-h-[44px] rounded-full bg-black px-5 text-[15px] font-semibold text-white"
-                  >
-                    집중 풀기
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => router.push("/")}
-                    className="mt-2 min-h-[44px] rounded-full bg-black px-5 text-[15px] font-semibold text-white"
-                  >
-                    새 곡으로 시작
-                  </button>
-                )}
+                <p className="text-[18px] font-semibold tracking-[-0.02em]">{snap.emptyState.text}</p>
+                {snap.emptyState.sub && <p className="text-[14px] text-[#6E6E73]">{snap.emptyState.sub}</p>}
+                <div className="mt-2 flex flex-wrap justify-center gap-2">
+                  {snap.emptyState.rewatchPersonId ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => deckRef.current?.rewatch(snap.emptyState!.rewatchPersonId!)}
+                        className="min-h-[44px] rounded-full bg-black px-5 text-[15px] font-semibold text-white"
+                      >
+                        다시 보기
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => router.push("/")}
+                        className="min-h-[44px] rounded-full border border-[#D4D4D4] px-5 text-[15px] text-black hover:border-black"
+                      >
+                        새 곡으로 시작
+                      </button>
+                    </>
+                  ) : snap.emptyState.canRetry ? (
+                    <button
+                      type="button"
+                      onClick={() => deckRef.current?.retry()}
+                      className="min-h-[44px] rounded-full bg-black px-5 text-[15px] font-semibold text-white"
+                    >
+                      다시 시도
+                    </button>
+                  ) : snap.focusId ? (
+                    <button
+                      type="button"
+                      onClick={() => focus(null)}
+                      className="min-h-[44px] rounded-full bg-black px-5 text-[15px] font-semibold text-white"
+                    >
+                      집중 풀기
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => router.push("/")}
+                      className="min-h-[44px] rounded-full bg-black px-5 text-[15px] font-semibold text-white"
+                    >
+                      새 곡으로 시작
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -500,6 +550,7 @@ function NoteSection({
                 <Cover
                   releaseGroupId={it.releaseGroupId}
                   isrc={it.isrc}
+                  fallback={it.cover}
                   title={it.title}
                   artist={it.artist}
                   className="h-12 w-12 shrink-0 rounded-[2px]"

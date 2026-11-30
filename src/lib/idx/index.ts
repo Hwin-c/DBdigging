@@ -89,13 +89,13 @@ function loadShard(path: string): Promise<Record<string, unknown> | null> {
 }
 
 export async function getIdxPerson(personId: string): Promise<IdxPerson | null> {
-  if (!idxEnabled() || personId.length < 2) return null;
+  if (!idxEnabled() || !/^[0-9a-f]{2}/i.test(personId)) return null;
   const s = await loadShard(`p/${personId.slice(0, 2)}`);
   return (s?.[personId] as IdxPerson | undefined) ?? null;
 }
 
 export async function getIdxWork(workId: string): Promise<IdxWork | null> {
-  if (!idxEnabled() || workId.length < 3) return null;
+  if (!idxEnabled() || !/^[0-9a-f]{3}/i.test(workId)) return null;
   const s = await loadShard(`w/${workId.slice(0, 3)}`);
   return (s?.[workId] as IdxWork | undefined) ?? null;
 }

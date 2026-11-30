@@ -4,6 +4,7 @@ import { Loader2, Search } from "lucide-react";
 import { Fragment, useState } from "react";
 import { useAsync } from "@/hooks/useAsync";
 import { spotifyTrackUrl, type SpotifyTrack } from "@/lib/proxy";
+import { rememberSpotifyTrack } from "@/lib/deck";
 import { resolveWithRetry, startSearch } from "@/lib/startSearch";
 import { MbError } from "@/lib/mb/client";
 import type { NoteItem } from "@/lib/note";
@@ -128,19 +129,23 @@ export function StartScreen({
 
   const pickSpotify = async (t: SpotifyTrack) => {
     if (resolving) return;
+    rememberSpotifyTrack(t);
     setResolving(t.id);
     setResolveError(null);
+    const artist = t.artists.map((a) => a.name).join(", ");
     try {
       const r = await resolveWithRetry(t);
-      if (r) onStart({ id: r.id, title: t.name, artist: t.artists.map((a) => a.name).join(", ") });
-      else setResolveError({ id: t.id, text: "MusicBrainz에 아직 없는 곡이라 디깅을 시작할 수 없어요" });
+      if (r) onStart({ id: r.id, title: t.name, artist });
+      else onStart({ id: `sp:${t.id}`, title: t.name, artist });
     } catch (e) {
-      const busy = e instanceof MbError && e.status === 503;
-      setResolveError({
-        id: t.id,
-        text: busy ? "MusicBrainz가 잠시 바빠요" : e instanceof Error ? e.message : "MusicBrainz에서 찾지 못했어요",
-        busy,
-      });
+      if (e instanceof MbError && e.status === 503) {
+        onStart({ id: `sp:${t.id}`, title: t.name, artist });
+      } else {
+        setResolveError({
+          id: t.id,
+          text: e instanceof Error ? e.message : "MusicBrainz에서 찾지 못했어요",
+        });
+      }
     } finally {
       setResolving(null);
     }

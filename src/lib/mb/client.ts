@@ -17,6 +17,7 @@ export class MbError extends Error {
     public status: number,
   ) {
     super(message);
+    this.name = "MbError";
   }
 }
 

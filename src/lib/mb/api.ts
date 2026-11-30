@@ -533,11 +533,11 @@ export async function getArtistCredits(
   mbid: string,
   opts?: RunOptions & { includePerformer?: boolean },
 ): Promise<PersonDetail> {
-  const ck = `artist:v5:${mbid}`; // v5: 가수 축 녹음에서 버전·메들리 제외 (v4: 가창 녹음(arid)은 가수 축(includePerformer)일 때만 보충)
+  const ck = `artist:v6:${mbid}`; // v6: 가수 축 arid 실패(503 등)는 빈 결과로 캐시하지 않고 던진다
   const hit = derived.get<PersonDetail>(ck);
   if (hit && (!opts?.includePerformer || hit.hasPerformerRecordings)) return hit;
   const detail = await fetchArtistCredits(mbid, opts);
-  derived.set(ck, detail);
+  if (!opts?.includePerformer || detail.hasPerformerRecordings) derived.set(ck, detail);
   return detail;
 }
 
@@ -584,6 +584,7 @@ async function fetchArtistCredits(
   // 가수 축(핵심 크레딧이 하나도 없는 곡을 파고들 때)에서만 가창 녹음(arid:<mbid>)을 모은다.
   // 작곡·작사·편곡·프로듀서 인물에게는 모으지 않는다: '같은 사람이 만든 곡'에 노래 곡이 섞이고 호출도 늘기 때문
   const needPerformer = !!opts?.includePerformer;
+  let performerFailed: unknown = null;
   if (needPerformer) {
     try {
       const res = await mbGet<MbSearchResponse>(
@@ -611,9 +612,10 @@ async function fetchArtistCredits(
       }
     } catch (e) {
       if (opts?.signal?.aborted) throw e;
-      /* 가창 녹음 보충 실패 시 기존 크레딧만 사용 */
+      performerFailed = e;
     }
   }
+  if (performerFailed && byTitle.size === 0) throw performerFailed;
 
   const items = [...byTitle.values()];
   for (const it of items) it.roles.sort((x, y) => roleOrder(x) - roleOrder(y));
@@ -632,7 +634,7 @@ async function fetchArtistCredits(
       country: a.country,
     },
     items,
-    hasPerformerRecordings: needPerformer,
+    hasPerformerRecordings: needPerformer && !performerFailed,
   };
 }
 

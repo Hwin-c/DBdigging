@@ -18,6 +18,7 @@ export class ProxyError extends Error {
     public retryAfter: number | null = null,
   ) {
     super(`중계 서버 ${status}`);
+    this.name = "ProxyError";
   }
 }
 
@@ -58,6 +59,28 @@ export async function spotifySearch(q: string, limit = 10): Promise<SpotifyTrack
   proxyStats.search++;
   const j = await proxyGet<{ items?: SpotifyTrack[] }>("/api/search", { q, lang: "ko", match: "artist", limit: String(limit) });
   return j.items ?? [];
+}
+
+/** 가수 축 보충용 Spotify 검색: artist:"가수명" 한국어 결과, 최대 2페이지(20곡, ID 중복 제거) */
+export async function spotifyArtistTracks(artistName: string, pages = 2): Promise<SpotifyTrack[]> {
+  const clean = artistName.replace(/"/g, " ").trim();
+  if (!clean) return [];
+  const q = `artist:"${clean}"`;
+  proxyStats.search++;
+  const first = (await proxyGet<{ items?: SpotifyTrack[] }>("/api/search", { q, lang: "ko", limit: "10" })).items ?? [];
+  const out = [...first];
+  if (first.length >= 10 && pages >= 2) {
+    try {
+      proxyStats.search++;
+      const next =
+        (await proxyGet<{ items?: SpotifyTrack[] }>("/api/search", { q, lang: "ko", limit: "10", offset: "10" })).items ?? [];
+      out.push(...next);
+    } catch {
+      /* 2페이지 실패 시 1페이지만 사용 */
+    }
+  }
+  const seen = new Set<string>();
+  return out.filter((t) => !seen.has(t.id) && seen.add(t.id));
 }
 
 export const spotifyTrackUrl = (id: string) => `https://open.spotify.com/track/${id}`;

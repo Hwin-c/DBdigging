@@ -54,9 +54,15 @@ function toTrack(t: SpTrack): Track {
 }
 
 /** type=track, market=KR. lang을 주면 Accept-Language로 넘긴다 (예: "ko") */
-export async function searchTracks(q: string, limit: number, lang?: string): Promise<Track[]> {
+export async function searchTracks(q: string, limit: number, lang?: string, offset = 0): Promise<Track[]> {
   const t = await getToken();
-  const sp = new URLSearchParams({ q, type: "track", market: "KR", limit: String(limit) });
+  const sp = new URLSearchParams({
+    q,
+    type: "track",
+    market: "KR",
+    limit: String(limit),
+    ...(offset > 0 ? { offset: String(offset) } : {}),
+  });
   const res = await fetch(`https://api.spotify.com/v1/search?${sp}`, {
     headers: { Authorization: `Bearer ${t}`, ...(lang ? { "Accept-Language": lang } : {}) },
   });

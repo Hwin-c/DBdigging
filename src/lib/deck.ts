@@ -1,8 +1,9 @@
 import { getFeatures, similarity, type AudioFeatures } from "./audio";
 import { AbortedError } from "./cache";
-import { isBackingTrack, isNonSong, isUnreleased } from "./filters";
+import { isBackingTrack, isMedleyTitle, isNonSong, isUnreleased, isVersionRecording } from "./filters";
 import {
   findIsrcFallback,
+  findRecordingByIsrc,
   getArtistCredits,
   getEnglishAliases,
   getRecording,
@@ -17,10 +18,20 @@ import {
   type PersonCredit,
   type PersonItem,
 } from "./mb/api";
+import { MbError } from "./mb/client";
+import { loadNote } from "./note";
 import { findMedia, youtubeId, type MediaResult, type PreviewResult } from "./preview";
-import { geniusCredits, type GeniusCredits, type GeniusPerson } from "./proxy";
+import {
+  geniusCredits,
+  ProxyError,
+  spotifyArtistTracks,
+  type GeniusCredits,
+  type GeniusPerson,
+  type SpotifyTrack,
+} from "./proxy";
 import { linkedNow, linkGeniusPerson, transientFail } from "./geniusLink";
 import { roleRank } from "./credits";
+import { dedupeSpotifyTracks } from "./startSearch";
 import { getIdxPerson, getIdxWork, IDX_ROLES, isSpecialPurpose, type IdxRep } from "./idx";
 
 /* ───────────── 상수 ───────────── */
@@ -49,6 +60,10 @@ export const DECK = {
   GENIUS_FIRST: 2,
   /** MusicBrainz 503으로 실패한 연결을 다시 시도하기까지 (1회) */
   GENIUS_RETRY_MS: 30000,
+  /** 503·429·네트워크 오류로 실패한 인물 조회를 다시 시도하기까지 (1회) */
+  PERSON_RETRY_MS: 30000,
+  /** 가수 축: MusicBrainz 후보가 이 수 미만이면 Spotify 검색으로 보충 */
+  SINGER_MIN_CANDIDATES: 3,
   /** 한 회차에 비중 비례로 뽑을 인물 수 */
   ROUND_PEOPLE: 3,
   /** 한 회차에 새로 읽을 인물 크레딧 수 (평소 / 새로 합류한 인물을 서둘러 읽을 때) */
@@ -186,6 +201,10 @@ export interface Origin {
   yt?: string;
   /** artist-credit 표기 이름 (가수 칩) */
   artistNames?: string[];
+  /** 이미 알고 있는 커버 주소 (Spotify 카드 시작용) */
+  cover?: string;
+  /** Spotify 가수 ID 목록 (Spotify 카드 시작용) */
+  spotifyArtistIds?: string[];
 }
 
 export interface DeckCard {
@@ -224,6 +243,8 @@ export interface DeckCard {
   artistCount?: number;
   /** artist-credit 가수 ID (API 카드). 가수 칩을 눌러 그 가수로 팔 때 쓴다 */
   artistIds?: string[];
+  /** Spotify 가수 ID (Spotify 카드). 가수 칩을 눌러 그 가수로 팔 때 쓴다 */
+  spotifyArtistIds?: string[];
   /** Genius 크레딧 (중계 서버). undefined: 아직 안 받음, null: 중계 서버 실패 */
   genius?: GeniusCredits | null;
 }
@@ -265,6 +286,22 @@ export interface DiggingPerson {
 /** 디깅 경로: 곡과 사람이 번갈아 */
 export type PathStep = { kind: "song"; id: string; label: string } | { kind: "person"; id: string; label: string };
 
+export interface DeckNotice {
+  text: string;
+  n: number;
+  /** 예: 이전에 본 곡 때문에 후보가 0일 때 "다시 보기" (그 사람만 seen 무시) */
+  action?: { label: string; personId: string };
+}
+
+export interface DeckEmptyState {
+  text: string;
+  sub?: string;
+  /** "다시 보기" 대상 인물 ID ("*"면 전에 본 곡이 걸린 모든 인물) */
+  rewatchPersonId?: string;
+  /** 일시적인 조회 실패일 때 수동 재시도 버튼 표시 */
+  canRetry?: boolean;
+}
+
 export interface DeckSnapshot {
   origin?: Origin;
   queue: DeckCard[];
@@ -274,8 +311,10 @@ export interface DeckSnapshot {
   mode: SoundMode;
   /** 마지막으로 합류한 사람들 (n이 바뀌면 새 알림) */
   joined: { names: string[]; n: number } | null;
-  /** 덱이 알리는 한 줄 (예: "f(x)의 곡을 다 봤어요", n이 바뀌면 새 알림) */
-  notice: { text: string; n: number } | null;
+  /** 덱이 알리는 한 줄 (n이 바뀌면 새 알림) */
+  notice: DeckNotice | null;
+  /** 대기열이 비었을 때 안내 문구·동작 */
+  emptyState: DeckEmptyState | null;
   progress: DeckProgress;
   error: string | null;
 }
@@ -373,9 +412,134 @@ export function modeScore(mode: SoundMode, base: AudioFeatures | null | undefine
   }
 }
 
-/* ───────────── 시작 곡 ───────────── */
+/* ───────────── 시작 곡·Spotify 카드 보조 ───────────── */
+
+export const isSpotifyCardId = (id: string): boolean => id.startsWith("sp:");
+export const spotifyIdOf = (id: string): string | undefined => (id.startsWith("sp:") ? id.slice(3) : undefined);
+
+/** 시작 화면에서 고른 Spotify 곡 임시 보관 (MusicBrainz 미등록·503 대체 시작용, 메모리) */
+const rememberedSpotify = new Map<string, SpotifyTrack>();
+export function rememberSpotifyTrack(t: SpotifyTrack) {
+  rememberedSpotify.set(t.id, t);
+}
+
+/** 503·429·네트워크 오류처럼 잠시 뒤 다시 시도할 조회 실패인지 */
+export function isTransientLookupError(e: unknown): boolean {
+  if (e instanceof MbError || (e instanceof Error && e.name === "MbError")) {
+    const s = (e as MbError).status;
+    return s === 503 || s === 429 || s === 0 || s >= 500;
+  }
+  if (e instanceof ProxyError || (e instanceof Error && e.name === "ProxyError")) {
+    const s = (e as ProxyError).status;
+    return s === 429 || s === 503 || s === 0 || s >= 500;
+  }
+  return e instanceof TypeError;
+}
+
+const normArtist = (s: string | undefined) =>
+  (s ?? "").toLowerCase().normalize("NFKC").replace(/[\s\p{P}\p{S}]+/gu, "");
+
+/**
+ * 가수 축 Spotify 보충 필터:
+ * - 대상 가수의 Spotify ID를 확정해 그 가수 ID가 포함된 곡만 남긴다
+ * - 반주·버전·메들리·비곡(60초 미만)·발매 전 녹음 제외, 같은 곡 합치기
+ */
+export function filterSingerSpotifyTracks(
+  tracks: SpotifyTrack[],
+  singerName: string,
+  opts: { spotifyArtistId?: string; knownIsrc?: string; today?: string } = {},
+): { artistId: string | null; tracks: SpotifyTrack[] } {
+  const want = normArtist(singerName);
+  let artistId = opts.spotifyArtistId ?? null;
+  if (!artistId && opts.knownIsrc) {
+    const isrcUpper = opts.knownIsrc.toUpperCase();
+    const byIsrc = tracks.find((t) => t.isrc?.toUpperCase() === isrcUpper);
+    if (byIsrc) {
+      const exact = byIsrc.artists.find((a) => normArtist(a.name) === want || normArtist(a.nameEn) === want);
+      artistId = (exact ?? byIsrc.artists[0])?.id ?? null;
+    }
+  }
+  if (!artistId && want) {
+    for (const t of tracks) {
+      const hit = t.artists.find((a) => normArtist(a.name) === want || normArtist(a.nameEn) === want);
+      if (hit) {
+        artistId = hit.id;
+        break;
+      }
+    }
+  }
+  if (!artistId) return { artistId: null, tracks: [] };
+  const matched = tracks.filter(
+    (t) =>
+      t.artists.some((a) => a.id === artistId) &&
+      !isBackingTrack(t.name) &&
+      !isVersionRecording(t.name) &&
+      !isMedleyTitle(t.name) &&
+      !isNonSong({ lengthMs: t.duration_ms }) &&
+      !isUnreleased(t.album.release_date, opts.today),
+  );
+  return { artistId, tracks: dedupeSpotifyTracks(matched) };
+}
+
+/**
+ * 인물의 후보가 더 나오지 않을 때 이유별 문구·동작 구분:
+ * - 조회 실패(503·429·네트워크) → 잠시 뒤 재시도 안내
+ * - 이전 세션(dig:seen) 때문에 후보 0 → 전에 다 봤음 + 다시 보기(그 사람만 seen 무시)
+ * - 이번 세션에서 다 봄(또는 찾을 수 있는 다른 곡 없음) → 찾을 수 있는 곡 다 봄
+ */
+export function personStatusNotice(
+  name: string,
+  p: { personId: string; failed?: boolean; madeCards: number; priorSeenCount: number },
+): Omit<DeckNotice, "n"> {
+  if (p.failed) {
+    return { text: `${name}의 곡을 불러오지 못했어요. 잠시 뒤 다시 시도할게요` };
+  }
+  if (p.madeCards === 0 && p.priorSeenCount > 0) {
+    return {
+      text: `${name}의 곡은 전에 다 봤어요`,
+      action: { label: "다시 보기", personId: p.personId },
+    };
+  }
+  return { text: `${name}의 곡 중 찾을 수 있는 곡은 다 봤어요` };
+}
 
 export async function loadOrigin(id: string): Promise<Origin> {
+  if (isSpotifyCardId(id)) {
+    const spId = spotifyIdOf(id)!;
+    const saved = rememberedSpotify.get(spId);
+    const noted = loadNote().find((n) => n.id === id);
+    const isrc = saved?.isrc ?? noted?.isrc;
+    if (isrc) {
+      try {
+        const mbRec = await findRecordingByIsrc(isrc);
+        if (mbRec) return await loadOrigin(mbRec.id);
+      } catch {
+        /* MusicBrainz 503·미등록이면 Spotify 정보로 시작 */
+      }
+    }
+    const title = saved?.name ?? noted?.title;
+    const artist = saved ? saved.artists.map((a) => a.name).join(", ") : noted?.artist;
+    if (!title || !artist) throw new Error("시작 곡을 불러오지 못했습니다.");
+    const artists: ArtistLite[] = saved
+      ? saved.artists.map((a) => ({ id: `sp-artist:${a.id}`, name: a.name }))
+      : [{ id: `sp-artist:${artist}`, name: artist }];
+    return {
+      id,
+      title,
+      artist,
+      artists,
+      primaryArtist: artists[0].id,
+      credits: [],
+      workIds: [],
+      isrc: isrc ?? undefined,
+      isrcBorrowed: false,
+      features: isrc ? undefined : null,
+      lengthMs: saved?.duration_ms ?? null,
+      artistNames: artists.map((a) => a.name),
+      cover: saved?.album.image ?? noted?.cover,
+      spotifyArtistIds: saved?.artists.map((a) => a.id),
+    };
+  }
   const d = await getRecording(id);
   let isrc = d.isrcs[0];
   let isrcBorrowed = false;
@@ -441,12 +605,14 @@ async function specialIds(credits: PersonCredit[], artists: ArtistLite[] = []): 
   return out;
 }
 
-/** 색인 경로로 만든 후보 항목: 제목은 대표 녹음을 고를 때 작품 조각에서 채운다 */
+/** 색인·Spotify 보충 경로 후보 항목 */
 interface QItem extends PersonItem {
   viaIdx?: boolean;
   rep?: IdxRep;
   /** 작품 조각의 크레딧 */
   credits?: Array<[string, string]>;
+  /** 가수 축 Spotify 보충 곡 */
+  spTrack?: SpotifyTrack;
 }
 
 /** 가수로 쓰지 않는 특수 항목 */
@@ -537,6 +703,19 @@ interface PersonState {
   fromTitle?: string;
   queue?: QItem[];
   exhausted: boolean;
+  /** 이번 세션에서 이 인물로 만든(또는 이유에 붙인) 추천 카드 수 */
+  madeCards: number;
+  /** 이전 세션 기록(dig:seen) 때문에 걸러진 곡 수 */
+  priorSeenCount: number;
+  /** '다시 보기'를 눌러 이 사람에게만 seen을 무시 */
+  ignoreSeen?: boolean;
+  /** 503·429·네트워크 오류로 조회 실패 (소진으로 치지 않음) */
+  failed?: boolean;
+  retryPending?: boolean;
+  retried?: boolean;
+  /** 가수 축 Spotify 보충용 가수 ID·기준 ISRC */
+  spotifyArtistId?: string;
+  knownIsrc?: string;
 }
 
 /**
@@ -580,13 +759,17 @@ export class Deck {
   private pinned = new Set<string>();
   private mode: SoundMode = "similar";
   private joined: { names: string[]; n: number } | null = null;
-  private notice: { text: string; n: number } | null = null;
+  private notice: DeckNotice | null = null;
   private served = 0;
   private contrastDebt = 0;
   private recentArtists: string[] = [];
   private titles = new Set<string>();
   private seen: Set<string>;
   private seenList: string[];
+  /** 이번 세션에서 이미 지나간(또는 시작 곡인) 녹음 ID */
+  private sessionSeen = new Set<string>();
+  private retryTimers = new Set<ReturnType<typeof setTimeout>>();
+  private originDepletedNotified = false;
   private progress: DeckProgress = { phase: "idle", done: 0, total: 0 };
   private error: string | null = null;
   private ctl: AbortController | null = null;
@@ -627,6 +810,42 @@ export class Deck {
     return sameNameCount > 1 ? `${name} (${dis})` : name;
   }
 
+  private computeEmptyState(): DeckEmptyState | null {
+    if (this.queue.length > 0 || this.error || !this.origin_) return null;
+    const all = [...this.people.values()];
+    const hasLive = all.some((p) => !p.exhausted && !p.failed);
+    if (!hasLive && all.some((p) => p.failed)) {
+      const failedList = all.filter((p) => p.failed);
+      const single = all.length === 1 ? all[0] : failedList.length === 1 ? failedList[0] : undefined;
+      return {
+        text: single
+          ? `${this.displayName(single.personId, single.name, single.disambiguation)}의 곡을 불러오지 못했어요. 잠시 뒤 다시 시도할게요`
+          : "곡을 불러오지 못했어요. 잠시 뒤 다시 시도할게요",
+        canRetry: true,
+      };
+    }
+    if (!this.exhausted) return null;
+    const totalMade = all.reduce((s, p) => s + p.madeCards, 0);
+    const prior = all.filter((p) => p.madeCards === 0 && p.priorSeenCount > 0);
+    if (totalMade === 0 && prior.length > 0) {
+      const single = all.length === 1 ? all[0] : prior.length === 1 ? prior[0] : undefined;
+      return {
+        text: single
+          ? `${this.displayName(single.personId, single.name, single.disambiguation)}의 곡은 전에 다 봤어요`
+          : "이 사람들의 곡은 전에 다 봤어요",
+        sub: "다시 보기를 누르면 전에 본 곡도 다시 나와요.",
+        rewatchPersonId: single ? single.personId : "*",
+      };
+    }
+    const single = all.length === 1 ? all[0] : undefined;
+    return {
+      text: single
+        ? `${this.displayName(single.personId, single.name, single.disambiguation)}의 곡 중 찾을 수 있는 곡은 다 봤어요`
+        : "이 사람들의 곡 중 찾을 수 있는 곡은 다 봤어요",
+      sub: this.focusId ? "집중을 풀면 다른 사람 곡이 이어서 나와요." : "다른 곡으로 새로 시작해 보세요.",
+    };
+  }
+
   snapshot(): DeckSnapshot {
     return {
       origin: this.origin_,
@@ -655,6 +874,7 @@ export class Deck {
       mode: this.mode,
       joined: this.joined,
       notice: this.notice,
+      emptyState: this.computeEmptyState(),
       progress: { ...this.progress },
       error: this.error,
     };
@@ -685,8 +905,14 @@ export class Deck {
     return this.origin_;
   }
 
+  private clearRetryTimers() {
+    for (const t of this.retryTimers) clearTimeout(t);
+    this.retryTimers.clear();
+  }
+
   dispose() {
     this.ctl?.abort();
+    this.clearRetryTimers();
     this.listeners.clear();
   }
 
@@ -697,6 +923,7 @@ export class Deck {
   /** 새 시작 곡으로 처음부터 */
   async start(id: string) {
     this.ctl?.abort();
+    this.clearRetryTimers();
     const ctl = new AbortController();
     this.ctl = ctl;
     this.origin_ = undefined;
@@ -712,6 +939,8 @@ export class Deck {
     this.served = 0;
     this.contrastDebt = 0;
     this.titles = new Set();
+    this.sessionSeen = new Set();
+    this.originDepletedNotified = false;
     this.error = null;
     this.exhausted = false;
     this.progress = { phase: "origin", done: 0, total: 1 };
@@ -731,14 +960,24 @@ export class Deck {
     }
     if (ctl.signal.aborted) return;
     this.origin_ = o;
+    this.sessionSeen.add(o.id);
     this.titles.add(normalizeTitle(o.title));
     this.path = [{ kind: "song", id: o.id, label: o.title }];
     const special = await specialIds(o.credits, o.artists);
     if (ctl.signal.aborted) return;
     const initialPeople = seedPeople(o.credits, o.artists, special);
-    for (const p of initialPeople) {
-      this.people.set(p.personId, { ...p, weight: p.performer ? WEIGHT.PERFORMER : WEIGHT.ORIGIN, origin: true, exhausted: false });
-    }
+    initialPeople.forEach((p, idx) => {
+      this.people.set(p.personId, {
+        ...p,
+        weight: p.performer ? WEIGHT.PERFORMER : WEIGHT.ORIGIN,
+        origin: true,
+        exhausted: false,
+        madeCards: 0,
+        priorSeenCount: 0,
+        knownIsrc: o.isrc,
+        spotifyArtistId: p.performer ? o.spotifyArtistIds?.[idx] : undefined,
+      });
+    });
     const originCard: DeckCard = {
       id: o.id,
       title: o.title,
@@ -746,6 +985,7 @@ export class Deck {
       primaryArtist: o.primaryArtist,
       isrc: o.isrc,
       releaseGroupId: o.releaseGroupId,
+      cover: o.cover,
       via: initialPeople.map((p) => ({
         personId: p.personId,
         name: p.name,
@@ -770,6 +1010,7 @@ export class Deck {
       yt: o.yt,
       artistNames: o.artistNames,
       artistIds: o.artists.map((a) => a.id),
+      spotifyArtistIds: o.spotifyArtistIds,
     };
     this.queue = [originCard];
     this.recentArtists = [originCard.primaryArtist];
@@ -849,6 +1090,8 @@ export class Deck {
         weight: WEIGHT.ORIGIN,
         origin: true,
         exhausted: false,
+        madeCards: 0,
+        priorSeenCount: 0,
       });
       const oc = this.queue.find((c) => c.isOrigin);
       if (oc && !oc.via.some((v) => v.personId === linked.personId))
@@ -949,31 +1192,64 @@ export class Deck {
     const ctl = this.ctl;
     if (!ctl) return;
     try {
-      const d = await getRecording(card.id);
-      if (ctl.signal.aborted) return;
       const already = new Set(card.via.map((v) => v.personId));
       const added: string[] = [];
-      const special = await specialIds(d.credits, d.artists);
-      if (ctl.signal.aborted) return;
-      // 가수 축은 사용자가 직접 고른 경우에만: 담은 곡의 가수는 자동으로 합류시키지 않는다
-      for (const c of seedPeople(d.credits, [], special)) {
-        if (already.has(c.personId)) continue; // 데려온 인물은 이미 더함
-        const p = this.people.get(c.personId);
-        if (p) {
-          p.weight += WEIGHT.KEEP;
-        } else {
-          this.people.set(c.personId, {
-            personId: c.personId,
-            name: c.name,
-            disambiguation: c.disambiguation,
-            role: c.role,
-            performer: c.performer,
-            roles: c.roles,
-            weight: c.performer ? WEIGHT.PERFORMER : WEIGHT.KEEP,
-            fromTitle: card.title,
-            exhausted: false,
-          });
-          added.push(this.displayName(c.personId, c.name, c.disambiguation));
+      if (isSpotifyCardId(card.id)) {
+        const g = card.genius ?? (await geniusCredits({ title: card.title, artist: card.artist, isrc: card.isrc }));
+        if (ctl.signal.aborted || !g?.found) return;
+        const peers = g.people.map((x) => linkedNow(x.name)?.personId).filter((x): x is string => !!x);
+        for (const gp of g.people.slice(0, DECK.MAX_PEOPLE)) {
+          const linked = linkedNow(gp.name) ?? (await linkGeniusPerson(gp.name, { low: true, signal: ctl.signal, peers }));
+          if (ctl.signal.aborted) return;
+          if (!linked || already.has(linked.personId)) continue;
+          already.add(linked.personId);
+          peers.push(linked.personId);
+          const existing = this.people.get(linked.personId);
+          if (existing) {
+            existing.weight += WEIGHT.KEEP;
+          } else {
+            const role = Deck.geniusRole(gp.roles);
+            this.people.set(linked.personId, {
+              personId: linked.personId,
+              name: linked.name,
+              role,
+              roles: gp.roles,
+              weight: WEIGHT.KEEP,
+              fromTitle: card.title,
+              exhausted: false,
+              madeCards: 0,
+              priorSeenCount: 0,
+            });
+            added.push(this.displayName(linked.personId, linked.name));
+          }
+        }
+      } else {
+        const d = await getRecording(card.id);
+        if (ctl.signal.aborted) return;
+        const special = await specialIds(d.credits, d.artists);
+        if (ctl.signal.aborted) return;
+        // 가수 축은 사용자가 직접 고른 경우에만: 담은 곡의 가수는 자동으로 합류시키지 않는다
+        for (const c of seedPeople(d.credits, [], special)) {
+          if (already.has(c.personId)) continue; // 데려온 인물은 이미 더함
+          const p = this.people.get(c.personId);
+          if (p) {
+            p.weight += WEIGHT.KEEP;
+          } else {
+            this.people.set(c.personId, {
+              personId: c.personId,
+              name: c.name,
+              disambiguation: c.disambiguation,
+              role: c.role,
+              performer: c.performer,
+              roles: c.roles,
+              weight: c.performer ? WEIGHT.PERFORMER : WEIGHT.KEEP,
+              fromTitle: card.title,
+              exhausted: false,
+              madeCards: 0,
+              priorSeenCount: 0,
+            });
+            added.push(this.displayName(c.personId, c.name, c.disambiguation));
+          }
         }
       }
       if (added.length) {
@@ -992,11 +1268,69 @@ export class Deck {
   focus(personId: string | null) {
     this.focusId = personId && this.focusId !== personId ? personId : null;
     const p = personId ? this.people.get(personId) : undefined;
-    if (p) p.exhausted = p.exhausted && !!p.queue && p.queue.length === 0;
+    if (p) {
+      p.exhausted = p.exhausted && !!p.queue && p.queue.length === 0;
+      if (p.failed && !p.retryPending) p.failed = false;
+    }
     // 대기열 뒤쪽(지금 카드 제외)을 새 비중으로 다시 고른다
     this.requeue();
     this.emit();
     void this.collect();
+  }
+
+  /** '다시 보기': 이 사람에게만 이전 세션 기록(dig:seen)을 무시하고 다시 후보를 모은다 ("*"면 걸린 모든 인물) */
+  rewatch(personId: string) {
+    if (personId === "*") {
+      for (const p of this.people.values()) {
+        if (p.priorSeenCount > 0) {
+          p.ignoreSeen = true;
+          p.exhausted = false;
+          p.failed = false;
+          p.priorSeenCount = 0;
+          p.queue = undefined;
+        }
+      }
+      this.exhausted = false;
+      this.originDepletedNotified = false;
+      this.requeue();
+      this.emit();
+      void this.collect();
+      return;
+    }
+    const p = this.people.get(personId);
+    if (!p) return;
+    p.ignoreSeen = true;
+    p.exhausted = false;
+    p.failed = false;
+    p.priorSeenCount = 0;
+    p.queue = undefined;
+    this.exhausted = false;
+    this.originDepletedNotified = false;
+    this.focusId = personId;
+    this.requeue();
+    this.emit();
+    void this.collect();
+  }
+
+  /** 503·429·네트워크 오류로 실패한 인물: 소진으로 치지 않고 PERSON_RETRY_MS 뒤 1회 자동 재시도 */
+  private markPersonFailed(p: PersonState) {
+    const ctl = this.ctl;
+    p.failed = true;
+    p.exhausted = false;
+    if (!p.retried && ctl && !ctl.signal.aborted) {
+      p.retried = true;
+      p.retryPending = true;
+      const timer = setTimeout(() => {
+        this.retryTimers.delete(timer);
+        if (ctl.signal.aborted) return;
+        p.retryPending = false;
+        p.failed = false;
+        this.originDepletedNotified = false;
+        this.emit();
+        void this.collect();
+      }, DECK.PERSON_RETRY_MS);
+      this.retryTimers.add(timer);
+    }
   }
 
   /**
@@ -1057,14 +1391,32 @@ export class Deck {
   retry() {
     this.error = null;
     if (!this.origin_) return;
+    for (const p of this.people.values()) {
+      if (p.failed) {
+        p.failed = false;
+        p.retried = false;
+        p.retryPending = false;
+      }
+    }
+    this.exhausted = false;
+    this.originDepletedNotified = false;
     void this.collect();
   }
 
   private markSeen(id: string) {
+    this.sessionSeen.add(id);
     if (this.seen.has(id)) return;
     this.seen.add(id);
     this.seenList.push(id);
     saveSeen(this.seenList);
+  }
+
+  /** 이번 세션 이전에 본 곡(dig:seen) 때문에 걸러지는지 확인하고 기록 */
+  private isBlockedBySeen(p: PersonState, recId: string): boolean {
+    if (this.sessionSeen.has(recId)) return true;
+    if (p.ignoreSeen || !this.seen.has(recId)) return false;
+    p.priorSeenCount++;
+    return true;
   }
 
   /**
@@ -1080,12 +1432,12 @@ export class Deck {
   /** 지금 집중 중인 (아직 후보가 남은) 인물. 없으면 undefined */
   private focusedLive(): PersonState | undefined {
     const p = this.focusId ? this.people.get(this.focusId) : undefined;
-    return p && !p.exhausted ? p : undefined;
+    return p && !p.exhausted && !p.failed ? p : undefined;
   }
 
   /**
-   * 집중한 인물의 후보가 떨어졌으면 알림을 남기고 집중을 푼다.
-   * 지금 보이는 카드·대기열·후보 어디에도 그 인물 카드가 없고, 그 인물의 곡 목록도 바닥났을 때.
+   * 집중한 인물의 후보가 떨어졌거나 조회가 실패했으면 이유별 알림을 남기고 집중을 푼다.
+   * 지금 보이는 카드·대기열·후보 어디에도 그 인물 카드가 없고, 그 인물의 곡 목록도 더 진행할 수 없을 때.
    */
   private releaseFocusIfDone(): boolean {
     const id = this.focusId;
@@ -1094,7 +1446,8 @@ export class Deck {
     const p = this.people.get(id);
     const name = p ? this.displayName(id, p.name, p.disambiguation) : "";
     this.focusId = null;
-    this.notice = { text: name ? `${name}의 곡을 다 봤어요` : "집중을 풀었어요", n: (this.notice?.n ?? 0) + 1 };
+    const info = p && name ? personStatusNotice(name, p) : { text: "집중을 풀었어요" };
+    this.notice = { ...info, n: (this.notice?.n ?? 0) + 1 };
     this.exhausted = false;
     this.requeue();
     this.emit();
@@ -1105,7 +1458,7 @@ export class Deck {
   /** 후보가 아직 없는 (살아 있는) 인물들의 비중 몫. 집중 중이면 그 인물만 본다 */
   private pendingShare(): number {
     const f = this.focusedLive();
-    const live = f ? [f] : [...this.people.values()].filter((p) => !p.exhausted);
+    const live = f ? [f] : [...this.people.values()].filter((p) => !p.exhausted && !p.failed);
     const total = live.reduce((t, p) => t + this.effWeight(p), 0);
     if (total <= 0) return 0;
     const has = new Set(this.pool.filter((c) => this.artistOk(c)).map((c) => c.via[0].personId));
@@ -1114,6 +1467,8 @@ export class Deck {
   }
 
   private needMore(): boolean {
+    const anyLive = [...this.people.values()].some((p) => !p.exhausted && !p.failed);
+    if (!anyLive) return false;
     if (this.focusId) {
       // 집중 중: 그 인물 후보만 모은다 (바닥났으면 그만 모으고 집중을 푼다)
       const p = this.focusedLive();
@@ -1127,12 +1482,6 @@ export class Deck {
     if (this.pendingShare() >= DECK.WAIT_SHARE) return true;
     if (this.pool.length >= DECK.POOL_MAX) return false;
     const usable = this.pool.filter((c) => this.artistOk(c)).length;
-    // 집중 중이면 그 사람 후보가 충분해야 한다
-    if (this.focusId) {
-      const mine = this.pool.filter((c) => c.via.some((v) => v.personId === this.focusId)).length;
-      const p = this.people.get(this.focusId);
-      if (mine < DECK.QUEUE_MIN && p && !p.exhausted) return true;
-    }
     return this.queue.length + usable < DECK.QUEUE_MIN + DECK.POOL_EXTRA;
   }
 
@@ -1162,6 +1511,22 @@ export class Deck {
       }
       if (!ctl.signal.aborted && this.releaseFocusIfDone()) return;
       if (!ctl.signal.aborted) {
+        const all = [...this.people.values()];
+        if (all.length > 0 && all.every((p) => p.exhausted)) this.exhausted = true;
+        // 추천 후보가 0장인 채로 모든 인물이 실패 또는 이전 세션 seen으로 막혔으면 한 번 알려 준다
+        if (
+          !this.originDepletedNotified &&
+          this.pool.length === 0 &&
+          this.queue.every((c) => c.isOrigin) &&
+          all.length > 0 &&
+          all.every((p) => p.failed || (p.exhausted && p.madeCards === 0 && p.priorSeenCount > 0))
+        ) {
+          this.originDepletedNotified = true;
+          const target = all.length === 1 ? all[0] : all.find((p) => p.failed) ?? all[0];
+          const name = this.displayName(target.personId, target.name, target.disambiguation);
+          const info = personStatusNotice(name, target);
+          this.notice = { ...info, n: (this.notice?.n ?? 0) + 1 };
+        }
         this.progress = { phase: this.exhausted ? "exhausted" : "idle", done: 0, total: 0 };
         if (this.exhausted) this.fillQueue(true);
         this.emit();
@@ -1178,13 +1543,66 @@ export class Deck {
     }
   }
 
+  /** 가수 축 Spotify 보충: /api/search?q=artist:"가수명"&lang=ko (최대 2페이지), 가수 ID 일치 + 필터 적용 */
+  private async spotifySingerItems(p: PersonState): Promise<QItem[]> {
+    const raw = await spotifyArtistTracks(p.name, 2);
+    const { artistId, tracks } = filterSingerSpotifyTracks(raw, p.name, {
+      spotifyArtistId: p.spotifyArtistId,
+      knownIsrc: p.knownIsrc,
+    });
+    if (artistId) p.spotifyArtistId = artistId;
+    const out: QItem[] = [];
+    for (const t of tracks) {
+      if (this.titles.has(normalizeTitle(t.name))) continue;
+      if (this.isBlockedBySeen(p, `sp:${t.id}`)) continue;
+      out.push({
+        kind: "recording",
+        id: `sp:${t.id}`,
+        title: t.name,
+        disambiguation: "",
+        roles: [PERFORMER_ROLE],
+        spTrack: t,
+      });
+    }
+    return out;
+  }
+
+  /** Spotify 곡으로 바로 만드는 카드 (id = sp:{spotifyId}) */
+  private makeSpotifyCard(p: PersonState, it: QItem, t: SpotifyTrack): DeckCard {
+    const artist = t.artists.map((a) => a.name).join(", ");
+    const primaryArtist =
+      p.performer && p.spotifyArtistId && t.artists[0]?.id === p.spotifyArtistId
+        ? p.personId
+        : (t.artists[0]?.id ?? artist);
+    const artistIds = t.artists.map((a) =>
+      p.performer && p.spotifyArtistId && a.id === p.spotifyArtistId ? p.personId : `sp-artist:${a.id}`,
+    );
+    return {
+      id: `sp:${t.id}`,
+      title: t.name,
+      artist,
+      primaryArtist,
+      isrc: t.isrc ?? undefined,
+      isrcs: t.isrc ? [t.isrc] : undefined,
+      cover: t.album.image ?? undefined,
+      via: [this.via(p, it)],
+      credits: [],
+      features: t.isrc ? undefined : null,
+      lengthMs: t.duration_ms || null,
+      artistNames: t.artists.map((a) => a.name),
+      artistCount: t.artists.length,
+      artistIds,
+      spotifyArtistIds: t.artists.map((a) => a.id),
+    };
+  }
+
   /** 비중 비례로 인물 ROUND_PEOPLE명을 뽑아 후보를 조금씩 모은다 */
   private async round(opts: { low: true; signal: AbortSignal }) {
     const origin = this.origin_;
     if (!origin) return;
     // 집중 중이면 그 인물만 (후보가 남은 경우)
     const f = this.focusedLive();
-    let live = f ? [f] : [...this.people.values()].filter((p) => !p.exhausted);
+    let live = f ? [f] : [...this.people.values()].filter((p) => !p.exhausted && !p.failed);
     // 시작 곡 크레딧 0명이고 Genius로 연결된 사람이 있으면 첫 회차는 그 사람들 곡부터
     if (!f && this.firstFrom.size) {
       const first = live.filter((p) => this.firstFrom.has(p.personId));
@@ -1192,7 +1610,7 @@ export class Deck {
       if (first.length) live = first;
     }
     if (!live.length) {
-      this.exhausted = true;
+      if ([...this.people.values()].every((p) => p.exhausted)) this.exhausted = true;
       return;
     }
     // 비중 비례 비복원 추출. 새로 읽는 크레딧은 회차당 CREDITS_PER_ROUND명까지 (첫 카드를 빨리)
@@ -1221,12 +1639,28 @@ export class Deck {
       this.emit();
     };
 
+    let mb503InRound = false;
+
     // 1) 크레딧 읽기
     for (const p of toRead) {
+      if (p.personId.startsWith("sp-artist:")) {
+        try {
+          p.queue = await this.spotifySingerItems(p);
+          if (!p.queue.length) p.exhausted = true;
+        } catch (e) {
+          if (opts.signal.aborted) throw new AbortedError();
+          if (isTransientLookupError(e)) this.markPersonFailed(p);
+          else p.exhausted = true;
+        }
+        step();
+        continue;
+      }
+      let mbErr: unknown = null;
+      let built: QItem[] | null = null;
       try {
         const fromIdx = await this.idxQueue(p);
         if (fromIdx) {
-          p.queue = fromIdx;
+          built = fromIdx;
         } else {
           const items = (
             await getArtistCredits(p.personId, {
@@ -1234,15 +1668,53 @@ export class Deck {
               includePerformer: !!p.performer,
             })
           ).items;
-          const fresh = items.filter((it) => !this.titles.has(normalizeTitle(it.title)));
+          const fresh = items.filter((it) => {
+            if (this.titles.has(normalizeTitle(it.title))) return false;
+            if (it.kind === "work" && origin.workIds.includes(it.id)) return false;
+            if (it.kind === "recording") {
+              if (isBackingTrack(it.title, it.disambiguation)) return false;
+              if (this.isBlockedBySeen(p, it.id)) return false;
+            }
+            return true;
+          });
           const same = fresh.filter((it) => it.roles.includes(p.role));
           // 나머지는 핵심 역할(작곡·작사·편곡·프로듀서)로 참여한 곡만 (리믹서·보컬 디렉터·악기 등 제외)
           const rest = fresh.filter((it) => !it.roles.includes(p.role) && it.roles.some(isCoreRole));
-          p.queue = [...spread(same, DECK.PERSON_QUEUE_SAME_ROLE), ...spread(rest, DECK.PERSON_QUEUE_OTHER)];
+          built = [...spread(same, DECK.PERSON_QUEUE_SAME_ROLE), ...spread(rest, DECK.PERSON_QUEUE_OTHER)];
         }
-      } catch {
+      } catch (e) {
         if (opts.signal.aborted) throw new AbortedError();
-        p.exhausted = true; // 이 인물은 건너뜀
+        mbErr = e;
+        if (e instanceof MbError && e.status === 503) mb503InRound = true;
+      }
+
+      // 가수 축 보충: MusicBrainz 후보가 3곡 미만이거나 MusicBrainz가 실패했으면 Spotify 검색으로 보충
+      if (p.performer && (!built || built.length < DECK.SINGER_MIN_CANDIDATES)) {
+        try {
+          const spItems = await this.spotifySingerItems(p);
+          const base = built ?? [];
+          const haveTitles = new Set(base.map((it) => normalizeTitle(it.title)));
+          for (const sp of spItems) {
+            const k = normalizeTitle(sp.title);
+            if (!haveTitles.has(k)) {
+              haveTitles.add(k);
+              base.push(sp);
+            }
+          }
+          if (base.length > 0 || !mbErr) built = base;
+        } catch (spErr) {
+          if (opts.signal.aborted) throw new AbortedError();
+          if (!built && isTransientLookupError(spErr)) mbErr = mbErr ?? spErr;
+        }
+      }
+
+      if (built) {
+        p.queue = built;
+        if (!p.queue.length) p.exhausted = true;
+      } else if (isTransientLookupError(mbErr)) {
+        this.markPersonFailed(p);
+      } else {
+        p.exhausted = true;
       }
       step();
     }
@@ -1250,7 +1722,7 @@ export class Deck {
     // 2) 뽑힌 인물마다 ROUND_PER_PERSON곡씩 꺼낸다
     const picked: Array<{ p: PersonState; it: QItem }> = [];
     for (const p of chosen) {
-      if (!p.queue || p.exhausted) continue;
+      if (!p.queue || p.exhausted || p.failed) continue;
       let n = 0;
       while (n < DECK.ROUND_PER_PERSON && p.queue.length) {
         const it = p.queue.shift()!;
@@ -1262,6 +1734,8 @@ export class Deck {
           it.title = w.t;
           it.rep = w.r;
           it.credits = w.c;
+          if (w.r.id === origin.id || origin.workIds.includes(it.id)) continue;
+          if (this.isBlockedBySeen(p, w.r.id)) continue;
         }
         const key = normalizeTitle(it.title);
         if (this.titles.has(key)) {
@@ -1269,8 +1743,11 @@ export class Deck {
           continue;
         }
         if (it.kind === "work" && origin.workIds.includes(it.id)) continue; // 시작 곡과 같은 작품
-        if (it.kind === "recording" && (this.seen.has(it.id) || isBackingTrack(it.title, it.disambiguation)))
-          continue;
+        if (it.kind === "recording" && !it.spTrack) {
+          if (isBackingTrack(it.title, it.disambiguation)) continue;
+          if (this.isBlockedBySeen(p, it.id)) continue;
+        }
+        if (it.spTrack && this.isBlockedBySeen(p, it.id)) continue;
         picked.push({ p, it });
         n++;
       }
@@ -1281,10 +1758,13 @@ export class Deck {
       return;
     }
 
-    // 3) 작품 → 대표 녹음. 색인에서 온 항목은 이미 대표 녹음(ISRC 포함)을 알고 있고, 나머지는 API로 1건씩 (캐시)
+    // 3) 작품 → 대표 녹음, Spotify 곡 → ISRC로 MusicBrainz 녹음 확인 (없거나 503이면 Spotify 카드)
     const idxRecs = new Map<string, BatchRecording>();
+    const spFallbackRecs = new Map<string, { rec: BatchRecording; cover?: string }>();
     const recIds = new Map<{ p: PersonState; it: QItem }, string>();
-    for (const x of picked as Array<{ p: PersonState; it: QItem }>) {
+    const directSpCards: Array<{ p: PersonState; it: QItem; t: SpotifyTrack }> = [];
+
+    for (const x of picked) {
       const r = x.it.rep;
       if (!r) continue;
       idxRecs.set(r.id, {
@@ -1300,34 +1780,88 @@ export class Deck {
       });
       recIds.set(x, r.id);
     }
-    const works = picked.filter((x) => x.it.kind === "work" && !(x.it as QItem).rep);
-    if (works.length) step(works.length);
-    for (const x of picked) if (x.it.kind === "recording") recIds.set(x, x.it.id);
+
+    const spPicked = picked.filter((x) => !!x.it.spTrack);
+    const works = picked.filter((x) => x.it.kind === "work" && !x.it.rep);
+    if (works.length + spPicked.length) step(works.length + spPicked.length);
+
+    for (const x of picked) {
+      if (x.it.kind === "recording" && !x.it.spTrack) recIds.set(x, x.it.id);
+    }
+
+    for (const x of spPicked) {
+      const t = x.it.spTrack!;
+      if (t.isrc && !mb503InRound) {
+        try {
+          const mbRec = await findRecordingByIsrc(t.isrc, opts);
+          if (opts.signal.aborted) throw new AbortedError();
+          if (mbRec) {
+            if (mbRec.id === origin.id || this.isBlockedBySeen(x.p, mbRec.id)) {
+              step();
+              continue;
+            }
+            spFallbackRecs.set(mbRec.id, {
+              rec: {
+                ...mbRec,
+                artistNames: t.artists.map((a) => a.name),
+              },
+              cover: t.album.image ?? undefined,
+            });
+            recIds.set(x, mbRec.id);
+            step();
+            continue;
+          }
+        } catch (e) {
+          if (opts.signal.aborted) throw new AbortedError();
+          if (e instanceof MbError && e.status === 503) mb503InRound = true;
+        }
+      }
+      directSpCards.push({ p: x.p, it: x.it, t });
+      step();
+    }
+
     for (const x of works) {
       try {
         const rep = await resolveWorkToRecording(x.it.id, opts);
         if (rep) recIds.set(x, rep.id);
-      } catch {
+      } catch (e) {
         if (opts.signal.aborted) throw new AbortedError();
+        if (isTransientLookupError(e)) {
+          x.p.queue = [x.it, ...(x.p.queue ?? [])];
+          this.markPersonFailed(x.p);
+        }
       }
       step();
     }
 
     // 4) 녹음 묶음 조회 (rid 검색 1회). 색인 항목은 건너뜀
+    const toLookup = [...recIds.values()].filter((id) => !idxRecs.has(id));
     let recs: Map<string, BatchRecording>;
+    let lookupErr: unknown = null;
     try {
-      recs = await lookupRecordings([...recIds.values()].filter((id) => !idxRecs.has(id)), opts);
-    } catch {
+      recs = toLookup.length ? await lookupRecordings(toLookup, opts) : new Map();
+    } catch (e) {
       if (opts.signal.aborted) throw new AbortedError();
+      lookupErr = e;
       recs = new Map();
     }
     for (const [id, r] of idxRecs) recs.set(id, r);
+    for (const [id, fb] of spFallbackRecs) if (!recs.has(id)) recs.set(id, fb.rec);
+    if (lookupErr && isTransientLookupError(lookupErr)) {
+      for (const [x, id] of recIds) {
+        if (!recs.has(id)) {
+          x.p.queue = [x.it, ...(x.p.queue ?? [])];
+          this.markPersonFailed(x.p);
+        }
+      }
+    }
     if (opts.signal.aborted) throw new AbortedError();
     this.progress = { ...this.progress, done: this.progress.total };
 
     for (const [x, id] of recIds) {
       const r = recs.get(id);
-      if (!r || r.video || r.id === origin.id || this.seen.has(r.id)) continue;
+      if (!r || r.video || r.id === origin.id) continue;
+      if (this.isBlockedBySeen(x.p, r.id)) continue;
       if (isBackingTrack(r.title, r.disambiguation)) continue;
       // 노래가 아닌 트랙(60초 미만, 홍보·부틀렉만, Spokenword 등)과 아직 발매 전인 녹음은 카드로 만들지 않는다
       if (isNonSong(nonSongInput(r)) || isUnreleased(r.firstReleaseDate)) continue;
@@ -1348,16 +1882,34 @@ export class Deck {
         isrc: r.isrcs[0],
         isrcs: r.isrcs,
         releaseGroupId: r.releaseGroupId,
+        cover: spFallbackRecs.get(id)?.cover,
         via: [this.via(x.p, x.it)],
         features: r.isrcs[0] ? undefined : null,
         workId: x.it.kind === "work" ? x.it.id : undefined,
-        idxCredits: (x.it as QItem).credits,
+        idxCredits: x.it.credits,
         lengthMs: r.length,
-        yt: (x.it as QItem).rep?.yt,
+        yt: x.it.rep?.yt,
         artistNames: r.artistNames,
-        artistCount: (x.it as QItem).rep?.n,
+        artistCount: x.it.rep?.n,
         artistIds: r.artistIds.length ? r.artistIds : undefined,
       };
+      x.p.madeCards++;
+      this.pool.push(card);
+      this.loadFeatures(card);
+      this.quickPreview(card);
+    }
+
+    for (const { p, it, t } of directSpCards) {
+      if (this.isBlockedBySeen(p, `sp:${t.id}`)) continue;
+      const key = normalizeTitle(t.name);
+      if (this.titles.has(key)) {
+        this.addVia(key, p, it);
+        continue;
+      }
+      this.titles.add(key);
+      console.info("[spotify] card fallback", `${t.name} - ${t.artists.map((a) => a.name).join(", ")} (${p.name})`);
+      const card = this.makeSpotifyCard(p, it, t);
+      p.madeCards++;
       this.pool.push(card);
       this.loadFeatures(card);
       this.quickPreview(card);
@@ -1403,7 +1955,10 @@ export class Deck {
   /** 같은 제목이 이미 대기열·후보에 있으면 이유(인물)만 더한다 */
   private addVia(key: string, p: PersonState, it: PersonItem) {
     const c = [...this.queue, ...this.pool].find((x) => normalizeTitle(x.title) === key);
-    if (c && !c.via.some((v) => v.personId === p.personId)) c.via.push(this.via(p, it));
+    if (c && !c.via.some((v) => v.personId === p.personId)) {
+      c.via.push(this.via(p, it));
+      if (!c.isOrigin) p.madeCards++;
+    }
   }
 
   private loadFeatures(card: DeckCard) {
@@ -1535,8 +2090,8 @@ export class Deck {
         title: c.title,
         artist: c.artist,
         lengthMs: c.lengthMs,
-        // 영문 별칭은 앞쪽 카드에서 다른 방법이 모두 실패했을 때만 (MusicBrainz 1회, 캐시)
-        aliases: () => getEnglishAliases({ workId: c.workId, recordingId: c.id }, { low: true }),
+        // 영문 별칭은 앞쪽 카드에서 다른 방법이 모두 실패했을 때만 (MusicBrainz 1회, 캐시. Spotify 카드는 건너뜀)
+        aliases: isSpotifyCardId(c.id) ? undefined : () => getEnglishAliases({ workId: c.workId, recordingId: c.id }, { low: true }),
       })
         .catch((): MediaResult => ({ preview: null }))
         .then((m) => {
@@ -1622,6 +2177,8 @@ export class Deck {
         weight: WEIGHT.KEEP,
         fromTitle,
         exhausted: false,
+        madeCards: 0,
+        priorSeenCount: 0,
       });
       this.exhausted = false;
     }
@@ -1635,9 +2192,13 @@ export class Deck {
   async digSinger(card: DeckCard, index = 0, name?: string) {
     const ctl = this.ctl;
     if (!ctl) return;
-    const isId = (x?: string) => !!x && /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(x);
+    const isId = (x?: string) => !!x && (/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(x) || x.startsWith("sp-artist:"));
     let id = card.artistIds?.[index] ?? (index === 0 && isId(card.primaryArtist) ? card.primaryArtist : undefined);
-    if (!id) {
+    if (!id && isSpotifyCardId(card.id)) {
+      const spAid = card.spotifyArtistIds?.[index];
+      if (spAid) id = `sp-artist:${spAid}`;
+    }
+    if (!id && !isSpotifyCardId(card.id)) {
       try {
         // 색인 카드는 가수 ID가 없어 이때만 녹음을 한 번 조회한다
         id = (await getRecordingLite(card.id, { low: true, signal: ctl.signal })).artistIds[index];
@@ -1656,6 +2217,10 @@ export class Deck {
         weight: WEIGHT.PERFORMER,
         fromTitle: card.title,
         exhausted: false,
+        madeCards: 0,
+        priorSeenCount: 0,
+        knownIsrc: card.isrc,
+        spotifyArtistId: card.spotifyArtistIds?.[index],
       });
       this.exhausted = false;
     }
