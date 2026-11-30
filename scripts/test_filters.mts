@@ -1,5 +1,5 @@
 /**
- * src/lib/filters.ts 규칙 테스트 (네트워크 없음). 실행: npm test
+ * src/lib/filters.ts·credits.ts 규칙 테스트 (네트워크 없음). 실행: npm test
  * 2026-11-30 사례
  *  - IU "아이와 나의 바다": Inst. 버전이 재생되고 표지도 달랐다
  *  - NMIXX "Birthday Wish -Japanese ver.-": 한국어 버전이 재생됨, 발매일 2026-12-09(발매 전)
@@ -17,6 +17,7 @@ import {
   matchesRecording,
   versionTags,
 } from "../src/lib/filters.ts";
+import { mergeCredits, sameName } from "../src/lib/credits.ts";
 
 let failed = 0;
 let passed = 0;
@@ -80,6 +81,26 @@ check("IU feat. DEAN (수만 앎)", artistChips("IU feat. DEAN", { count: 2 }), 
 check("그룹명 안의 & (1명)", artistChips("Earth, Wind & Fire", { count: 1 }), ["Earth, Wind & Fire"]);
 check("A & B (2명)", artistChips("Kenzie & aespa", { count: 2 }), ["Kenzie", "aespa"]);
 check("나눈 수가 다르면 그대로", artistChips("Simon & Garfunkel x Friend", { count: 2 }), ["Simon & Garfunkel x Friend"]);
+
+// ── MusicBrainz·Genius 크레딧 합치기 (같은 사람 판단: scripts/genius_probe.mjs sameName 규칙) ──
+check("한글 (로마자) 표기 ↔ 로마자", sameName("최보라 (Choi Bo Ra)", "Choi Bora"), true);
+check("가운데 이름 ↔ 단어 포함", sameName("Ryan S. Jhun", "RYAN JHUN"), true);
+check("대소문자만 다름", sameName("Kenzie", "KENZIE"), true);
+check("로마자 표기가 다르면 다른 사람 (Jang ↔ Chang)", sameName("장승민 (Jang Seung Min)", "Chang Seungmin"), false);
+check("한 단어 이름은 포함으로 묶지 않음", sameName("IU", "IU Kim"), false);
+const mbM = [
+  { personId: "k", name: "Kenzie", role: "작곡", roles: ["작곡"] },
+  { personId: "x", name: "Yoo Young Jin", role: "작사·작곡", roles: ["작사·작곡"] },
+];
+const merged = mergeCredits(mbM, [
+  { name: "KENZIE", url: null, roles: ["작곡", "편곡"] },
+  { name: "유영진 (Yoo Young Jin)", url: null, roles: ["작사"] },
+  { name: "Kenzie", url: null, roles: ["프로듀서"] },
+  { name: "Ryan S. Jhun", url: null, roles: ["편곡"] },
+]);
+check("같은 사람·같은 역할은 MusicBrainz 칩에 합침", merged.mb.map((m) => m.alsoGenius), [true, true]);
+check("Genius에만 있는 사람·다른 역할은 따로", merged.geniusOnly.map((g) => g.name), ["Kenzie", "Ryan S. Jhun"]);
+check("MusicBrainz 0명이면 Genius 인물만", mergeCredits([], [{ name: "A", url: null, roles: ["작곡"] }]).geniusOnly.length, 1);
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

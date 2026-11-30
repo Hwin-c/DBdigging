@@ -18,6 +18,7 @@ import {
   type PersonItem,
 } from "./mb/api";
 import { findMedia, youtubeId, type MediaResult, type PreviewResult } from "./preview";
+import { geniusCredits, type GeniusCredits } from "./proxy";
 import { getIdxPerson, getIdxWork, IDX_ROLES, isSpecialPurpose, type IdxRep } from "./idx";
 
 /* ───────────── 상수 ───────────── */
@@ -215,6 +216,8 @@ export interface DeckCard {
   artistCount?: number;
   /** artist-credit 가수 ID (API 카드). 가수 칩을 눌러 그 가수로 팔 때 쓴다 */
   artistIds?: string[];
+  /** Genius 크레딧 (중계 서버). undefined: 아직 안 받음, null: 중계 서버 실패 */
+  genius?: GeniusCredits | null;
 }
 
 /** 카드에 보이는 '이 곡을 만든 사람' */
@@ -1407,7 +1410,26 @@ export class Deck {
     for (const c of this.queue.slice(0, DECK.PREFETCH)) {
       if (c.preview === undefined) void this.fetchPreview(c);
       void this.loadCredits(c);
+      this.loadGenius(c);
     }
+  }
+
+  /** Genius 크레딧: 지금 카드와 다음 카드 1장만 (prefetch 범위). 결과는 중계 서버 쪽 캐시(TwoLevelCache)에도 남는다 */
+  private geniusLoading = new Set<string>();
+  private loadGenius(card: DeckCard) {
+    if (card.genius !== undefined || this.geniusLoading.has(card.id)) return;
+    this.geniusLoading.add(card.id);
+    geniusCredits({ title: card.title, artist: card.artist, isrc: card.isrc })
+      .then(
+        (g) => g,
+        () => null, // 중계 서버 실패: Genius 없이 MusicBrainz 크레딧만
+      )
+      .then((g) => {
+        this.geniusLoading.delete(card.id);
+        for (const x of [...this.queue, ...this.pool]) if (x.id === card.id) x.genius = g;
+        card.genius = g;
+        this.emit();
+      });
   }
 
   /** 색인 카드의 크레딧 인물 이름을 채운다 (앞쪽 카드만: 인물 조각 파일을 받아야 하므로) */

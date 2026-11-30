@@ -14,6 +14,7 @@ import {
   type Via,
 } from "@/lib/deck";
 import { similarity } from "@/lib/audio";
+import { mergeCredits } from "@/lib/credits";
 import { artistChips } from "@/lib/filters";
 import { player } from "@/lib/preview";
 import { Cover } from "./Cover";
@@ -240,6 +241,12 @@ export function SwipeCard({
     card.via
       .filter((v) => v.role !== PERFORMER_ROLE)
       .map((v) => ({ personId: v.personId, name: v.name, disambiguation: v.disambiguation, role: v.role, roles: [v.role] }));
+  // Genius 크레딧 합치기: 같은 사람·같은 역할이면 MusicBrainz 칩에 합치고, Genius에만 있는 사람은 따로 (디깅 없이 Genius 링크)
+  const genius = card.genius && card.genius.found ? card.genius : null;
+  const merged = mergeCredits(
+    makers,
+    (genius?.people ?? []).map((p) => ({ name: p.name, url: p.url, roles: p.roles })),
+  );
   const q = encodeURIComponent(`${card.title} ${card.artist}`);
   const ytSearch = `https://www.youtube.com/results?search_query=${q}`;
   // Spotify는 API 없이 검색 주소만 연다 (개발 모드 제한, 키를 브라우저에 둘 수 없음)
@@ -308,7 +315,7 @@ export function SwipeCard({
         <section aria-label="이 곡을 만든 사람" className="mt-4">
           <h3 className="text-[12px] text-[#9A9A9E]">이 곡을 만든 사람</h3>
           <ul className="mt-1.5 flex flex-wrap gap-1.5">
-            {makers.map((p) => (
+            {merged.mb.map(({ person: p }) => (
               <li key={p.personId}>
                 <button
                   type="button"
@@ -322,6 +329,20 @@ export function SwipeCard({
                 >
                   {p.name} <span className={focusId === p.personId ? "text-[#D4D4D4]" : "text-[#9A9A9E]"}>{p.role}</span>
                 </button>
+              </li>
+            ))}
+            {merged.geniusOnly.map((g) => (
+              <li key={`g-${g.name}`}>
+                <a
+                  href={g.url ?? genius?.genius.url ?? "https://genius.com"}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={`${g.name} (Genius 크레딧, Genius 인물 페이지)`}
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-dashed border-[#C4C4C8] px-3 text-[13px] text-[#6E6E73] hover:border-[#6E6E73]"
+                >
+                  {g.name} <span className="text-[#9A9A9E]">{g.roles.join("·")}</span>
+                  <span className="ml-0.5 text-[10px] font-semibold uppercase tracking-[0.02em] text-[#B4B4B8]">Genius</span>
+                </a>
               </li>
             ))}
             {singers.map((name, i) => {
@@ -344,11 +365,22 @@ export function SwipeCard({
               );
             })}
           </ul>
+          <p className="mt-2 text-[11px] text-[#9A9A9E]">
+            크레딧 출처: MusicBrainz
+            {genius && (
+              <>
+                {" · "}
+                <a href={genius.genius.url ?? "https://genius.com"} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-black">
+                  Genius
+                </a>
+              </>
+            )}
+          </p>
           <a
             href={`https://musicbrainz.org/recording/${card.id}`}
             target="_blank"
             rel="noreferrer"
-            className="mt-2 inline-block text-[11px] text-[#9A9A9E] underline underline-offset-2 hover:text-black"
+            className="mt-1 inline-block text-[11px] text-[#9A9A9E] underline underline-offset-2 hover:text-black"
           >
             크레딧이 틀렸나요? MusicBrainz에서 고치기
           </a>
