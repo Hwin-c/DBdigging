@@ -13,6 +13,7 @@
 - iTunes Search: CORS 가능, 분당 약 20회 제한(비공식)
 - YouTube: 공식 임베드 재생만, 음원 추출 금지
 - 외부 API 응답 구조는 추측하지 말고 실제 응답을 확인한 뒤 타입을 작성한다
+- Spotify·Genius 키는 Colab Secrets, Vercel 환경 변수, 로컬 .env.local(git 제외)에만 둔다. 코드·로그·채팅·Notion·GitHub에 두지 않는다. Genius는 비상업 이용, 가사 본문은 쓰지 않는다
 
 ## 화면 규칙
 - 이모지 금지, 보라 그라데이션 금지, 모바일 우선 1열
