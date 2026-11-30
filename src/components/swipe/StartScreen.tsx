@@ -3,7 +3,8 @@ import clsx from "clsx";
 import { Loader2, Search } from "lucide-react";
 import { Fragment, useState } from "react";
 import { useAsync } from "@/hooks/useAsync";
-import { searchRecordings } from "@/lib/mb/api";
+import { spotifyTrackUrl, type SpotifyTrack } from "@/lib/proxy";
+import { resolveSpotifyTrack, startSearch } from "@/lib/startSearch";
 import type { NoteItem } from "@/lib/note";
 import { Cover } from "./Cover";
 import type { ExampleSong } from "./examples";
@@ -118,8 +119,63 @@ export function StartScreen({
 }) {
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
-  const search = useAsync(query ? () => searchRecordings(query) : null, [query]);
+  const search = useAsync(query ? () => startSearch(query) : null, [query]);
   const showing = !!query;
+  // Spotify 곡을 고르면 MusicBrainz 녹음을 찾는 동안 그 줄에 표시
+  const [resolving, setResolving] = useState<string | null>(null);
+  const [resolveError, setResolveError] = useState<{ id: string; text: string } | null>(null);
+
+  const pickSpotify = async (t: SpotifyTrack) => {
+    if (resolving) return;
+    setResolving(t.id);
+    setResolveError(null);
+    try {
+      const r = await resolveSpotifyTrack(t);
+      if (r) onStart({ id: r.id, title: t.name, artist: t.artists.map((a) => a.name).join(", ") });
+      else setResolveError({ id: t.id, text: "MusicBrainz에 아직 없는 곡이라 디깅을 시작할 수 없어요" });
+    } catch (e) {
+      setResolveError({ id: t.id, text: e instanceof Error ? e.message : "MusicBrainz에서 찾지 못했어요" });
+    } finally {
+      setResolving(null);
+    }
+  };
+
+  const trackRow = (t: SpotifyTrack) => (
+    <li key={t.id} className="py-2.5">
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => void pickSpotify(t)}
+          disabled={!!resolving}
+          className="flex min-h-[56px] min-w-0 flex-1 items-center gap-3 text-left hover:bg-[#FAFAFA] disabled:opacity-60"
+        >
+          {t.album.image ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={t.album.image} alt="" className="h-12 w-12 shrink-0 rounded-[2px] object-cover" loading="lazy" />
+          ) : (
+            <span className="h-12 w-12 shrink-0 rounded-[2px] bg-[#EDEDED]" />
+          )}
+          <span className="min-w-0">
+            <span className="block truncate text-[16px] font-semibold tracking-[-0.01em] text-black">{t.name}</span>
+            <span className="block truncate text-[13px] text-[#6E6E73]">
+              {t.artists.map((a) => a.name).join(", ")}
+              {t.album.release_date ? `, ${t.album.release_date.slice(0, 4)}` : ""}
+            </span>
+          </span>
+          {resolving === t.id && <Loader2 className="ml-auto h-4 w-4 shrink-0 animate-spin text-[#6E6E73]" />}
+        </button>
+        <a
+          href={spotifyTrackUrl(t.id)}
+          target="_blank"
+          rel="noreferrer"
+          className="shrink-0 text-[12px] text-[#9A9A9E] underline underline-offset-2 hover:text-black"
+        >
+          Spotify
+        </a>
+      </div>
+      {resolveError?.id === t.id && <p className="mt-1 text-[13px] text-black">{resolveError.text}</p>}
+    </li>
+  );
 
   const submit = (q: string) => {
     const v = q.trim();
@@ -205,7 +261,7 @@ export function StartScreen({
 
       {showing && (
         <section className="mx-auto mt-8 w-full max-w-[460px] px-4">
-          {search.loading && <p className="text-[14px] text-[#6E6E73]">MusicBrainz에서 찾는 중</p>}
+          {search.loading && <p className="text-[14px] text-[#6E6E73]">찾는 중</p>}
           {search.error && (
             <p className="text-[14px] text-black">
               {search.error.message}{" "}
@@ -214,16 +270,33 @@ export function StartScreen({
               </button>
             </p>
           )}
-          {search.data && search.data.length === 0 && (
+          {search.data?.kind === "spotify" && (
+            <>
+              <div className="mb-2 flex items-baseline justify-between gap-2">
+                <h2 className="text-[13px] text-[#6E6E73]">시작할 곡을 고르세요</h2>
+                <span className="text-[11px] text-[#9A9A9E]">Spotify 검색 결과</span>
+              </div>
+              <ul className="divide-y divide-[#EFEFEF]">{search.data.matched.map(trackRow)}</ul>
+              {search.data.others.length > 0 && (
+                <details className="mt-2">
+                  <summary className="min-h-[44px] cursor-pointer py-2 text-[13px] text-[#6E6E73] hover:text-black">
+                    다른 결과 {search.data.others.length}곡
+                  </summary>
+                  <ul className="divide-y divide-[#EFEFEF]">{search.data.others.map(trackRow)}</ul>
+                </details>
+              )}
+            </>
+          )}
+          {search.data?.kind === "mb" && search.data.hits.length === 0 && (
             <p className="text-[14px] text-[#6E6E73]">
               맞는 곡이 없어요. 제목과 가수를 함께 적어 보세요.
             </p>
           )}
-          {search.data && search.data.length > 0 && (
+          {search.data?.kind === "mb" && search.data.hits.length > 0 && (
             <>
               <h2 className="mb-2 text-[13px] text-[#6E6E73]">시작할 곡을 고르세요</h2>
               <ul className="divide-y divide-[#EFEFEF]">
-                {search.data.map((h) => (
+                {search.data.hits.map((h) => (
                   <li key={h.id}>
                     <button
                       type="button"

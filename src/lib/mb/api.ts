@@ -1,7 +1,7 @@
 import { TwoLevelCache, type RunOptions } from "../cache";
 import { isBackingTrack, isMedleyTitle, isNonSong, isUnreleased, isVersionRecording } from "../filters";
 import { deezerSearchTop } from "../preview";
-import { mbGet } from "./client";
+import { MbError, mbGet } from "./client";
 import type {
   MbArtistCredit,
   MbArtistLookup,
@@ -707,6 +707,21 @@ export function pickRepresentative(recs: WorkRecording[]): WorkRecording | undef
       originalness(b) - originalness(a) ||
       (a.firstReleaseDate || "9999").localeCompare(b.firstReleaseDate || "9999"),
   )[0];
+}
+
+/**
+ * ISRC로 MusicBrainz 녹음 찾기 (/ws/2/isrc/{isrc}, 2026-11-30 응답 확인: recordings[]에 id·title·length·
+ * first-release-date·video·disambiguation·artist-credit). 여러 개면 대표 녹음 규칙(pickRepresentative). 없으면 undefined
+ */
+export async function findRecordingByIsrc(isrc: string, opts?: RunOptions): Promise<WorkRecording | undefined> {
+  let res: { recordings?: BrowseRec[] };
+  try {
+    res = await mbGet<{ recordings?: BrowseRec[] }>(`isrc/${encodeURIComponent(isrc)}`, { inc: "artist-credits" }, opts);
+  } catch (e) {
+    if (e instanceof MbError && e.status === 404) return undefined;
+    throw e;
+  }
+  return pickRepresentative((res.recordings ?? []).map((r) => ({ ...toWorkRecording(r), isrcs: r.isrcs ?? [isrc] })));
 }
 
 export async function resolveWorkToRecording(

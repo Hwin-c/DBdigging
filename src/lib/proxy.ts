@@ -1,0 +1,102 @@
+/**
+ * Spotify·Genius 중계 서버 (proxy/, Vercel). 키는 중계 서버에만 있고 이 주소는 공개 주소다.
+ * - 실패(오류 응답·429·5초 시간 초과)하면 ProxyError를 던진다. 부르는 쪽은 기존 MusicBrainz 경로로 대체한다
+ * - 크레딧 결과는 TwoLevelCache(메모리 + localStorage 7일)에 저장한다
+ */
+import { TwoLevelCache } from "./cache";
+
+export const PROXY_BASE = "https://dbdigging-proxy.vercel.app";
+/** 이보다 늦으면 실패로 보고 대체 경로로 */
+export const PROXY_TIMEOUT_MS = 5000;
+
+/** 중계 서버 호출 수 (측정용, 캐시 적중은 세지 않음) */
+export const proxyStats = { search: 0, credits: 0, failed: 0 };
+
+export class ProxyError extends Error {
+  constructor(
+    public status: number,
+    public retryAfter: number | null = null,
+  ) {
+    super(`중계 서버 ${status}`);
+  }
+}
+
+async function proxyGet<T>(path: string, params: Record<string, string>): Promise<T> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), PROXY_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${PROXY_BASE}${path}?${new URLSearchParams(params)}`, { signal: ctl.signal });
+    if (!res.ok) {
+      const ra = Number(res.headers.get("retry-after"));
+      throw new ProxyError(res.status, Number.isFinite(ra) ? ra : null);
+    }
+    return (await res.json()) as T;
+  } catch (e) {
+    proxyStats.failed++;
+    if (e instanceof ProxyError) throw e;
+    throw new ProxyError(0); // 시간 초과·네트워크 오류
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* ───────── 검색 (Spotify) ───────── */
+
+/** proxy/api/search 응답의 곡 (proxy/lib/spotify.ts Track과 같음) */
+export interface SpotifyTrack {
+  id: string;
+  name: string;
+  artists: Array<{ id: string; name: string }>;
+  album: { name: string; release_date: string; image: string | null };
+  isrc: string | null;
+  duration_ms: number;
+}
+
+/** 한국어 제목(lang=ko), 질의에 든 가수와 맞는 곡을 앞으로(match=artist) */
+export async function spotifySearch(q: string, limit = 10): Promise<SpotifyTrack[]> {
+  proxyStats.search++;
+  const j = await proxyGet<{ items?: SpotifyTrack[] }>("/api/search", { q, lang: "ko", match: "artist", limit: String(limit) });
+  return j.items ?? [];
+}
+
+export const spotifyTrackUrl = (id: string) => `https://open.spotify.com/track/${id}`;
+
+/* ───────── 크레딧 (Genius) ───────── */
+
+export interface GeniusPerson {
+  name: string;
+  geniusId: number;
+  url: string | null;
+  /** 작곡·작사·작사·작곡·편곡·프로듀서 */
+  roles: string[];
+}
+
+export type GeniusCredits =
+  | { found: false }
+  | { found: true; genius: { id: number; url: string | null; title: string; artist: string }; people: GeniusPerson[] };
+
+const creditCache = new TwoLevelCache("gn:");
+const creditInflight = new Map<string, Promise<GeniusCredits>>();
+
+/** Genius 크레딧. 결과(없음 포함)는 캐시에 저장하고, 중계 서버 실패는 저장하지 않고 던진다 */
+export function geniusCredits(c: { title: string; artist: string; isrc?: string }): Promise<GeniusCredits> {
+  const key = `${c.isrc ?? ""}|${c.title}|${c.artist}`;
+  const hit = creditCache.get<GeniusCredits>(key);
+  if (hit) return Promise.resolve(hit);
+  let p = creditInflight.get(key);
+  if (!p) {
+    proxyStats.credits++;
+    p = proxyGet<GeniusCredits>("/api/credits", {
+      title: c.title,
+      artist: c.artist,
+      ...(c.isrc ? { isrc: c.isrc } : {}),
+    })
+      .then((r) => {
+        creditCache.set(key, r);
+        return r;
+      })
+      .finally(() => creditInflight.delete(key));
+    creditInflight.set(key, p);
+  }
+  return p;
+}
