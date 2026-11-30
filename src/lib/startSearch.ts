@@ -38,6 +38,13 @@ export async function startSearch(q: string): Promise<StartSearchResult> {
     if (items.length) {
       // 질의에 가수가 있으면 그 가수의 곡을 위에. 없으면 제목이 질의와 같은 곡을 위에 ("love is lonely" → NMIXX 곡만)
       let matched = items.filter((t) => artistInQuery(t, q));
+      // 가수가 맞는 곡 안에서는 제목이 질의에 들어 있는 곡을 먼저 ("싫은 날 아이유" → 싫은 날이 밤편지보다 위)
+      const nq = norm(q);
+      const inQuery = (t: SpotifyTrack) => {
+        const nt = normalizeTitle(baseTitle(t.name));
+        return !!nt && nq.includes(nt);
+      };
+      matched = [...matched.filter(inQuery), ...matched.filter((t) => !inQuery(t))];
       if (!matched.length) matched = items.filter((t) => titleIsQuery(t, q));
       return matched.length
         ? { kind: "spotify", matched, others: items.filter((t) => !matched.includes(t)) }
