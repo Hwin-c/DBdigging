@@ -32,7 +32,8 @@ interface SpTrack {
 export interface Track {
   id: string;
   name: string;
-  artists: Array<{ id: string; name: string }>;
+  /** nameEn: lang을 주고 검색했을 때 같은 가수의 언어 없는 표기 (예: 아이유 → IU). 같으면 생략 */
+  artists: Array<{ id: string; name: string; nameEn?: string }>;
   album: { name: string; release_date: string; image: string | null };
   isrc: string | null;
   duration_ms: number;
