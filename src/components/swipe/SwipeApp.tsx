@@ -42,6 +42,7 @@ function usePlayer(): PlayerState {
 function progressText(s: DeckSnapshot): string {
   const p = s.progress;
   if (p.phase === "origin") return "시작 곡 크레딧 읽는 중";
+  if (p.phase === "genius") return "만든 사람을 찾는 중";
   if (p.phase === "collect") return `크레딧 뒤지는 중 · ${p.done}/${p.total}`;
   return "";
 }
@@ -448,7 +449,7 @@ export function SwipeApp() {
           <p className="mt-3 text-center text-[12px] leading-relaxed text-[#9A9A9E]">
             담으면 그 곡을 만든 사람들이 합류해 다음 카드가 그쪽으로 기울어요.
           </p>
-          {card && snap.progress.phase === "collect" && (
+          {card && (snap.progress.phase === "collect" || snap.progress.phase === "genius") && (
             <p className="mt-1 text-center text-[12px] text-[#9A9A9E]">{progressText(snap)}</p>
           )}
         </main>

@@ -19,7 +19,7 @@ import {
 } from "./mb/api";
 import { findMedia, youtubeId, type MediaResult, type PreviewResult } from "./preview";
 import { geniusCredits, type GeniusCredits, type GeniusPerson } from "./proxy";
-import { linkGeniusPerson } from "./geniusLink";
+import { linkedNow, linkGeniusPerson, transientFail } from "./geniusLink";
 import { roleRank } from "./credits";
 import { getIdxPerson, getIdxWork, IDX_ROLES, isSpecialPurpose, type IdxRep } from "./idx";
 
@@ -43,6 +43,12 @@ export const DECK = {
   PREFETCH: 2,
   /** 한 곡의 크레딧에서 데려올 최대 인물 수 */
   MAX_PEOPLE: 6,
+  /** 시작 곡 크레딧 0명: 다음 카드를 채우기 전에 Genius 연결을 기다리는 최대 시간 */
+  GENIUS_WAIT_MS: 6000,
+  /** 시작 곡 크레딧 0명: 먼저 연결할 작곡·편곡 인원 */
+  GENIUS_FIRST: 2,
+  /** MusicBrainz 503으로 실패한 연결을 다시 시도하기까지 (1회) */
+  GENIUS_RETRY_MS: 30000,
   /** 한 회차에 비중 비례로 뽑을 인물 수 */
   ROUND_PEOPLE: 3,
   /** 한 회차에 새로 읽을 인물 크레딧 수 (평소 / 새로 합류한 인물을 서둘러 읽을 때) */
@@ -238,7 +244,8 @@ const IDX_ROLE_LABEL: Record<string, string> = { C: "작곡", L: "작사", W: "�
 
 export interface DeckProgress {
   /** origin: 시작 곡 크레딧 읽는 중, collect: 후보 모으는 중 */
-  phase: "idle" | "origin" | "collect" | "exhausted";
+  /** genius: 시작 곡 크레딧이 0명이라 Genius 인물을 MusicBrainz와 연결하는 중 (다음 카드를 잠시 기다림) */
+  phase: "idle" | "origin" | "genius" | "collect" | "exhausted";
   done: number;
   total: number;
 }
@@ -563,6 +570,11 @@ export class Deck {
   private error: string | null = null;
   private ctl: AbortController | null = null;
   private running = false;
+  /** 시작 곡 크레딧 0명: Genius 연결을 최대 GENIUS_WAIT_MS 기다렸다가 다음 카드를 채운다 */
+  private geniusGate: Promise<void> | null = null;
+  private openGeniusGate: (() => void) | null = null;
+  /** 첫 회차는 Genius로 연결된 사람 곡부터 */
+  private firstFrom = new Set<string>();
   private exhausted = false;
   private listeners = new Set<(s: DeckSnapshot) => void>();
   /** 곡별 미리듣기 조회 (진행 중·완료). 앞 카드 미리 받기와 재생 요청이 같은 조회를 함께 쓴다. 메모리에만 둔다 */
@@ -761,9 +773,19 @@ export class Deck {
         },
       );
     }
+    // MusicBrainz 핵심 크레딧이 0명이면 Genius 크레딧을 MusicBrainz 인물로 연결해 시작 곡 인물로 넣는다.
+    // 다음 카드는 연결을 최대 GENIUS_WAIT_MS 기다렸다 채운다 (1명이라도 연결되면 바로)
+    if (!o.credits.some((c) => c.roles.some(isCoreRole))) {
+      this.geniusGate = new Promise<void>((res) => {
+        const t = setTimeout(res, DECK.GENIUS_WAIT_MS);
+        this.openGeniusGate = () => {
+          clearTimeout(t);
+          res();
+        };
+      });
+      void this.seedFromGenius(o, ctl).finally(() => this.openGeniusGate?.());
+    }
     void this.collect();
-    // MusicBrainz 핵심 크레딧이 0명이면 Genius 크레딧을 MusicBrainz 인물로 연결해 시작 곡 인물로 넣는다
-    if (!o.credits.some((c) => c.roles.some(isCoreRole))) void this.seedFromGenius(o, ctl);
   }
 
   /** Genius 인물 → 덱에 넣을 인물 정보 (역할은 작곡·작사·작사·작곡·편곡·프로듀서 중 첫 번째) */
@@ -785,14 +807,18 @@ export class Deck {
     if (ctl.signal.aborted || !g.found) return;
     const order = ["작곡", "작사·작곡", "편곡", "작사", "프로듀서"];
     const rank = (p: GeniusPerson) => Math.min(...p.roles.map((r) => (order.indexOf(r) + 1 || 99) - 1));
-    const people = [...g.people].sort((a, b) => rank(a) - rank(b)).slice(0, DECK.MAX_PEOPLE);
-    for (const p of people) {
-      const linked = await linkGeniusPerson(p.name, { low: true, signal: ctl.signal });
-      if (ctl.signal.aborted) return;
+    const sorted = [...g.people].sort((a, b) => rank(a) - rank(b)).slice(0, DECK.MAX_PEOPLE);
+    // 작곡·편곡 GENIUS_FIRST명을 먼저 (기다리는 다음 카드가 이 사람들로 채워진다), 나머지는 그 뒤에
+    const isMaker = (p: GeniusPerson) => p.roles.some((r) => r === "작곡" || r === "작사·작곡" || r === "편곡");
+    const first = sorted.filter(isMaker).slice(0, DECK.GENIUS_FIRST);
+    const people = [...first, ...sorted.filter((p) => !first.includes(p))];
+    const linkedIds: string[] = [];
+    const add = (p: GeniusPerson, linked: { personId: string; name: string } | null) => {
       if (!linked || this.people.has(linked.personId)) {
         this.emit(); // 실패도 칩 표시(연결 안 됨)에 반영
-        continue;
+        return;
       }
+      linkedIds.push(linked.personId);
       const role = Deck.geniusRole(p.roles);
       this.people.set(linked.personId, {
         personId: linked.personId,
@@ -806,9 +832,34 @@ export class Deck {
       if (oc && !oc.via.some((v) => v.personId === linked.personId))
         oc.via.push({ personId: linked.personId, name: linked.name, originRole: role, role });
       this.exhausted = false;
-      this.requeue();
+      if (this.geniusGate) {
+        // 다음 카드를 기다리는 중: 이 사람 곡부터 채우도록 문을 연다
+        this.firstFrom.add(linked.personId);
+        this.openGeniusGate?.();
+      } else {
+        this.requeue();
+      }
       this.emit();
       void this.collect();
+    };
+    const opts = () => ({ low: true as const, signal: ctl.signal, peers: [...linkedIds] });
+    const retry: GeniusPerson[] = [];
+    for (const p of people) {
+      const linked = await linkGeniusPerson(p.name, opts());
+      if (ctl.signal.aborted) return;
+      if (!linked && transientFail(p.name)) retry.push(p);
+      add(p, linked);
+    }
+    this.openGeniusGate?.();
+    // MusicBrainz 503으로 실패한 연결(저장하지 않은 실패)만 GENIUS_RETRY_MS 뒤 1회 다시
+    if (!retry.length) return;
+    await new Promise((r) => setTimeout(r, DECK.GENIUS_RETRY_MS));
+    for (const p of retry) {
+      if (ctl.signal.aborted) return;
+      const linked = await linkGeniusPerson(p.name, opts());
+      if (ctl.signal.aborted) return;
+      console.info(`[genius] retry ${p.name}: ${linked ? "linked" : "no"}`);
+      add(p, linked);
     }
   }
 
@@ -817,7 +868,14 @@ export class Deck {
    * 연결되지 않으면 false
    */
   async digGenius(p: { name: string; roles: string[] }, fromTitle?: string): Promise<boolean> {
-    const linked = await linkGeniusPerson(p.name);
+    // 같은 곡에서 이미 연결된 Genius 인물 (별칭만 맞을 때의 공동 크레딧 근거)
+    const sameSong = (c: DeckCard): GeniusPerson[] => (c.genius?.found ? c.genius.people : []);
+    const card = [...this.queue, ...this.pool].find((c) => sameSong(c).some((x) => x.name === p.name));
+    const peers = (card ? sameSong(card) : [])
+      .filter((x) => x.name !== p.name)
+      .map((x) => linkedNow(x.name)?.personId)
+      .filter((x): x is string => !!x);
+    const linked = await linkGeniusPerson(p.name, { peers });
     if (!linked) {
       this.emit();
       return false;
@@ -1073,6 +1131,17 @@ export class Deck {
     this.running = true;
     const opts = { low: true as const, signal: ctl.signal };
     try {
+      if (this.geniusGate) {
+        this.progress = { phase: "genius", done: 0, total: 0 };
+        this.emit();
+        const gate = this.geniusGate;
+        await gate;
+        if (this.geniusGate === gate) {
+          this.geniusGate = null;
+          this.openGeniusGate = null;
+        }
+        if (ctl.signal.aborted) return;
+      }
       while (!ctl.signal.aborted && !this.exhausted && this.needMore()) {
         await this.round(opts);
         this.fillQueue();
@@ -1103,7 +1172,13 @@ export class Deck {
     if (!origin) return;
     // 집중 중이면 그 인물만 (후보가 남은 경우)
     const f = this.focusedLive();
-    const live = f ? [f] : [...this.people.values()].filter((p) => !p.exhausted);
+    let live = f ? [f] : [...this.people.values()].filter((p) => !p.exhausted);
+    // 시작 곡 크레딧 0명이고 Genius로 연결된 사람이 있으면 첫 회차는 그 사람들 곡부터
+    if (!f && this.firstFrom.size) {
+      const first = live.filter((p) => this.firstFrom.has(p.personId));
+      this.firstFrom.clear();
+      if (first.length) live = first;
+    }
     if (!live.length) {
       this.exhausted = true;
       return;

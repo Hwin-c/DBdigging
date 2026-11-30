@@ -18,7 +18,7 @@ import {
   versionTags,
 } from "../src/lib/filters.ts";
 import { looseSameName, mergeCredits, sameName } from "../src/lib/credits.ts";
-import { candidateNames } from "../src/lib/geniusLink.ts";
+import { candidateNames, judge } from "../src/lib/geniusLink.ts";
 import { artistInQuery, titleIsQuery } from "../src/lib/startSearch.ts";
 
 let failed = 0;
@@ -128,6 +128,12 @@ check("Flu: 역할이 다른 같은 사람은 따로 (느슨한 규칙은 역할
 // ── [1] Genius 인물 → MusicBrainz 연결 후보 이름 ──
 check("후보 이름: 가운데 이니셜 빼기", candidateNames("Ryan S. Jhun"), ["Ryan S. Jhun", "Ryan Jhun"]);
 check("후보 이름: 한글 (로마자)", candidateNames("최보라 (Choi Bo Ra)"), ["최보라 (Choi Bo Ra)", "최보라", "Choi Bo Ra"]);
+// 연결 판단: 대표 이름이 맞으면 색인 작품 또는 genius.com 링크, 별칭만 맞으면 genius.com 링크 또는 공동 크레딧
+check("판단: 대표 이름 + 색인 작품", judge({ nameMatch: true, indexWorks: true, coCredit: 0 }), true);
+check("판단: 대표 이름 + 근거 없음", judge({ nameMatch: true, indexWorks: false, geniusUrl: false, coCredit: 0 }), false);
+check("판단: 별칭만 + 색인 작품만 (최보라 → J-lin 사례)", judge({ nameMatch: false, indexWorks: true, geniusUrl: false, coCredit: 0 }), false);
+check("판단: 별칭만 + genius.com 링크", judge({ nameMatch: false, indexWorks: false, geniusUrl: true, coCredit: 0 }), true);
+check("판단: 별칭만 + 공동 크레딧", judge({ nameMatch: false, indexWorks: true, geniusUrl: false, coCredit: 1 }), true);
 
 // ── [4] 시작 화면 정렬 ──
 const t = (name: string, artists: Array<[string, string?]>) => ({
