@@ -20,6 +20,7 @@ import {
 import { looseSameName, mergeCredits, sameName } from "../src/lib/credits.ts";
 import { candidateNames, judge } from "../src/lib/geniusLink.ts";
 import { artistInQuery, titleIsQuery } from "../src/lib/startSearch.ts";
+import { decayPeople, WEIGHT } from "../src/lib/deck.ts";
 
 let failed = 0;
 let passed = 0;
@@ -143,6 +144,32 @@ const t = (name: string, artists: Array<[string, string?]>) => ({
 check("밤편지 IU ↔ 아이유(nameEn IU)", artistInQuery(t("밤편지", [["아이유", "IU"]]), "밤편지 IU"), true);
 check("가수 없는 질의: 제목이 같은 곡", titleIsQuery(t("Love Is Lonely", [["NMIXX"]]), "love is lonely"), true);
 check("가수 없는 질의: 다른 곡", titleIsQuery(t("Run For Roses", [["NMIXX"]]), "love is lonely"), false);
+
+// ── 덱 감쇠: 시작 곡 인물은 유지, 나중에 합류한 사람만 감쇠 ──
+{
+  const people = new Map([
+    ["o1", { personId: "o1", weight: WEIGHT.ORIGIN, origin: true }],
+    ["o2", { personId: "o2", weight: WEIGHT.ORIGIN, origin: true }],
+    ["o3", { personId: "o3", weight: WEIGHT.ORIGIN, origin: true }],
+    ["j1", { personId: "j1", weight: WEIGHT.KEEP }],
+    ["j2", { personId: "j2", weight: WEIGHT.KEEP }],
+  ]);
+  const pinned = new Set(["j2"]);
+  decayPeople(people, { pinned });
+  check("감쇠 1회: 담기 합류 인물은 ×DECAY", Number(people.get("j1")?.weight.toFixed(4)), WEIGHT.KEEP * WEIGHT.DECAY);
+  check("감쇠 1회: 시작 곡 인물은 비중 그대로", people.get("o1")?.weight, WEIGHT.ORIGIN);
+  check("감쇠 1회: '계속' 누른 합류 인물은 비중 그대로", people.get("j2")?.weight, WEIGHT.KEEP);
+  // 5번 더 넘겨 총 6장 경과
+  for (let i = 0; i < 5; i++) decayPeople(people, { pinned });
+  check("감쇠 6회: 시작 곡 인물 3명 모두 남음", ["o1", "o2", "o3"].every((id) => people.has(id)), true);
+  check("감쇠 6회: 시작 곡 인물 비중 그대로", [people.get("o1")?.weight, people.get("o2")?.weight, people.get("o3")?.weight], [1, 1, 1]);
+  check("감쇠 6회: 담기 합류 인물은 DROP_BELOW 아래로 빠져 제거됨", people.has("j1"), false);
+  check("감쇠 6회: '계속' 누른 합류 인물은 남음", people.has("j2"), true);
+  // 시작 곡 인물이 넘기기로 MIN(0.2 < 0.25)까지 내려가도 감쇠로 빠지지 않음
+  people.get("o3")!.weight = WEIGHT.MIN;
+  decayPeople(people, { pinned });
+  check("시작 곡 인물 넘기기 MIN(0.2)도 감쇠로 빠지지 않음", people.get("o3")?.weight, WEIGHT.MIN);
+}
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

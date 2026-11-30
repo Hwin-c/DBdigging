@@ -81,7 +81,7 @@ export const WEIGHT = {
   MIN: 0.2,
   /** 집중 중인 인물의 비중 배수 */
   FOCUS: 8,
-  /** 카드가 넘어갈 때마다 비중에 곱하는 값 (집중 중인 사람·'계속' 누른 사람은 제외) */
+  /** 카드가 넘어갈 때마다 나중에 합류한 사람 비중에 곱하는 값 (시작 곡 인물·집중 중인 사람·'계속' 누른 사람은 제외) */
   DECAY: 0.7,
   /** 비중이 이 값(기본값 ORIGIN 기준) 아래로 떨어지면 따라가는 사람 목록에서 뺀다 */
   DROP_BELOW: 0.25,
@@ -532,9 +532,30 @@ interface PersonState {
   /** 이 곡에서의 핵심 역할 전부 */
   roles: string[];
   weight: number;
+  /** 시작 곡에서 들어온 인물 (감쇠 제외) */
+  origin?: boolean;
   fromTitle?: string;
   queue?: QItem[];
   exhausted: boolean;
+}
+
+/**
+ * 카드가 넘어갈 때마다 나중에 합류한 사람(담기·디깅·가수 칩) 비중 감쇠 (×DECAY).
+ * 시작 곡 인물·집중 중인 사람·'계속' 누른 사람은 제외.
+ * DROP_BELOW 아래로 떨어진 사람은 따라가는 사람 목록에서 뺀다 (비중이 큰 사람 KEEP_AT_LEAST명은 남긴다)
+ */
+export function decayPeople<T extends { personId: string; weight: number; origin?: boolean }>(
+  people: Map<string, T>,
+  opts: { focusId?: string | null; pinned?: Set<string> } = {},
+) {
+  const exempt = (p: T) => !!p.origin || p.personId === opts.focusId || !!opts.pinned?.has(p.personId);
+  for (const p of people.values()) if (!exempt(p)) p.weight *= WEIGHT.DECAY;
+  const floor = WEIGHT.DROP_BELOW * WEIGHT.ORIGIN;
+  const ranked = [...people.values()].sort((a, b) => b.weight - a.weight);
+  const keep = new Set(ranked.slice(0, WEIGHT.KEEP_AT_LEAST).map((p) => p.personId));
+  for (const p of ranked) {
+    if (p.weight < floor && !exempt(p) && !keep.has(p.personId)) people.delete(p.personId);
+  }
 }
 
 /* ───────────── 덱 ───────────── */
@@ -716,7 +737,7 @@ export class Deck {
     if (ctl.signal.aborted) return;
     const initialPeople = seedPeople(o.credits, o.artists, special);
     for (const p of initialPeople) {
-      this.people.set(p.personId, { ...p, weight: p.performer ? WEIGHT.PERFORMER : WEIGHT.ORIGIN, exhausted: false });
+      this.people.set(p.personId, { ...p, weight: p.performer ? WEIGHT.PERFORMER : WEIGHT.ORIGIN, origin: true, exhausted: false });
     }
     const originCard: DeckCard = {
       id: o.id,
@@ -826,6 +847,7 @@ export class Deck {
         role,
         roles: p.roles,
         weight: WEIGHT.ORIGIN,
+        origin: true,
         exhausted: false,
       });
       const oc = this.queue.find((c) => c.isOrigin);
@@ -1008,19 +1030,8 @@ export class Deck {
     this.prefetch();
   }
 
-  /**
-   * 카드가 넘어갈 때마다 비중 감쇠 (×DECAY). 집중 중인 사람·'계속' 누른 사람은 제외.
-   * DROP_BELOW 아래로 떨어진 사람은 따라가는 사람 목록에서 뺀다 (비중이 큰 사람 KEEP_AT_LEAST명은 남긴다)
-   */
   private decay() {
-    const exempt = (id: string) => id === this.focusId || this.pinned.has(id);
-    for (const p of this.people.values()) if (!exempt(p.personId)) p.weight *= WEIGHT.DECAY;
-    const floor = WEIGHT.DROP_BELOW * WEIGHT.ORIGIN;
-    const ranked = [...this.people.values()].sort((a, b) => b.weight - a.weight);
-    const keep = new Set(ranked.slice(0, WEIGHT.KEEP_AT_LEAST).map((p) => p.personId));
-    for (const p of ranked) {
-      if (p.weight < floor && !exempt(p.personId) && !keep.has(p.personId)) this.people.delete(p.personId);
-    }
+    decayPeople(this.people, { focusId: this.focusId, pinned: this.pinned });
   }
 
   /** '계속': 이 사람은 감쇠하지 않는다 (다시 누르면 해제) */
