@@ -1,6 +1,6 @@
 "use client";
 import clsx from "clsx";
-import { ChevronDown, X } from "lucide-react";
+import { ChevronDown, Pin, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { DeckSnapshot } from "@/lib/deck";
 
@@ -143,14 +143,17 @@ export function DigFlow({
                   <button
                     type="button"
                     onClick={() => onPin(p.id)}
+                    aria-label={`${p.name} 계속 따라가기`}
                     aria-pressed={!!p.pinned}
                     title={p.pinned ? `${p.name} 계속 따라가기 해제` : `${p.name} 계속 따라가기 (카드가 넘어가도 비중 유지)`}
                     className={clsx(
-                      "min-h-[32px] shrink-0 rounded-full px-2 text-[12px]",
-                      p.pinned ? "bg-black text-white" : "text-[#9A9A9E] hover:text-black",
+                      "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border",
+                      p.pinned
+                        ? "border-black bg-black text-white"
+                        : "border-transparent text-[#9A9A9E] hover:bg-[#F2F2F2] hover:text-black",
                     )}
                   >
-                    계속
+                    <Pin aria-hidden className={clsx("h-3.5 w-3.5", p.pinned && "fill-current")} />
                   </button>
                 </li>
               );

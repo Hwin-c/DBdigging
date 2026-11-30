@@ -8,6 +8,7 @@ import {
   reasonText,
   simLevel,
   soundDiff,
+  spotifyIdOf,
   type CardPerson,
   type DeckCard,
   type SoundMode,
@@ -275,8 +276,9 @@ export function SwipeCard({
     setLinking(null);
     if (!ok) setLinkFail({ name: g.name, url: g.url });
   };
-  // Spotify 위젯: 누를 때만 곡 ID를 받는다. 카드가 바뀌면(컴포넌트가 새로 그려지면) 닫힌다
-  const [spotifyId, setSpotifyId] = useState<string | null | undefined>(undefined);
+  // Spotify 위젯: 누를 때만 곡 ID를 받는다 (Spotify 카드는 이미 곡 ID를 알고 있다)
+  const spCardId = spotifyIdOf(card.id);
+  const [spotifyId, setSpotifyId] = useState<string | null | undefined>(spCardId);
   const [spotifyOpen, setSpotifyOpen] = useState(false);
   const [spotifyLoading, setSpotifyLoading] = useState(false);
   const openSpotify = async () => {
@@ -361,39 +363,42 @@ export function SwipeCard({
           <h3 className="text-[12px] text-[#9A9A9E]">이 곡을 만든 사람</h3>
           <ul className="mt-1.5 flex flex-wrap gap-1.5">
             {merged.mb.map(({ person: p }) => (
-              <li key={p.personId}>
+              <li key={p.personId} className="max-w-full">
                 <button
                   type="button"
                   onClick={() => onDig(p)}
                   aria-pressed={focusId === p.personId}
-                  title={focusId === p.personId ? `${p.name} 집중 해제` : `${p.name}으로 파기`}
+                  title={focusId === p.personId ? `${p.name} (${p.role}) · 집중 해제` : `${p.name} (${p.role}) · 이 사람으로 파기`}
                   className={clsx(
-                    "min-h-[32px] rounded-full border px-3 text-[13px]",
+                    "inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
                     focusId === p.personId ? "border-black bg-black text-white" : "border-[#E5E5E5] text-black hover:border-black",
                   )}
                 >
-                  {p.name} <span className={focusId === p.personId ? "text-[#D4D4D4]" : "text-[#9A9A9E]"}>{p.role}</span>
+                  <span className="max-w-[150px] truncate">{p.name}</span>
+                  <span className={clsx("shrink-0", focusId === p.personId ? "text-[#D4D4D4]" : "text-[#9A9A9E]")}>{p.role}</span>
                 </button>
               </li>
             ))}
             {visibleGenius.map((g) => {
               const linked = linkedNow(g.name);
               const on = !!linked && focusId === linked.personId;
+              const roleText = g.roles.join("·");
               return (
-                <li key={`g-${g.name}`} className="inline-flex items-center gap-0.5">
+                <li key={`g-${g.name}`} className="inline-flex max-w-full items-center gap-0.5">
                   {linked ? (
                     // 연결됨: MusicBrainz 칩과 똑같이 그 사람으로 파기
                     <button
                       type="button"
                       onClick={() => onDig({ personId: linked.personId, name: linked.name, role: geniusRole(g.roles), roles: g.roles })}
                       aria-pressed={on}
-                      title="Genius 크레딧, MusicBrainz 인물과 연결됨"
+                      title={`${g.name} (${roleText}) · Genius 크레딧, MusicBrainz 인물과 연결됨`}
                       className={clsx(
-                        "min-h-[32px] rounded-full border px-3 text-[13px]",
+                        "inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
                         on ? "border-black bg-black text-white" : "border-[#B4B4B8] text-black hover:border-black",
                       )}
                     >
-                      {g.name} <span className={on ? "text-[#D4D4D4]" : "text-[#9A9A9E]"}>{g.roles.join("·")}</span>
+                      <span className="max-w-[150px] truncate">{g.name}</span>
+                      <span className={clsx("shrink-0", on ? "text-[#D4D4D4]" : "text-[#9A9A9E]")}>{roleText}</span>
                     </button>
                   ) : (
                     // 아직 연결 전·연결 실패: 누르면 MusicBrainz 인물 찾기 → 찾으면 그 사람으로 파기
@@ -401,14 +406,15 @@ export function SwipeCard({
                       type="button"
                       onClick={() => void pressGenius(g)}
                       aria-busy={linking === g.name}
-                      title={`${g.name} (Genius 크레딧) - 누르면 MusicBrainz에서 찾아 파기`}
-                      className="inline-flex min-h-[32px] items-center gap-1 rounded-full border border-dashed border-[#C4C4C8] px-3 text-[13px] text-[#6E6E73] hover:border-[#6E6E73]"
+                      title={`${g.name} (${roleText}, Genius 크레딧) · 누르면 MusicBrainz에서 찾아 파기`}
+                      className="inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-[#C4C4C8] px-3 text-[13px] text-[#6E6E73] hover:border-[#6E6E73]"
                     >
-                      {g.name} <span className="text-[#9A9A9E]">{g.roles.join("·")}</span>
+                      <span className="max-w-[140px] truncate">{g.name}</span>
+                      <span className="shrink-0 text-[#9A9A9E]">{roleText}</span>
                       {linking === g.name ? (
-                        <Loader2 className="ml-0.5 h-3 w-3 animate-spin motion-reduce:animate-none" aria-label="연결 중" />
+                        <Loader2 className="ml-0.5 h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none" aria-label="연결 중" />
                       ) : (
-                        <span className="ml-0.5 text-[10px] font-semibold uppercase tracking-[0.02em] text-[#B4B4B8]">Genius</span>
+                        <span className="ml-0.5 shrink-0 text-[10px] font-semibold uppercase tracking-[0.02em] text-[#B4B4B8]">Genius</span>
                       )}
                     </button>
                   )}
@@ -417,7 +423,7 @@ export function SwipeCard({
                     target="_blank"
                     rel="noreferrer"
                     aria-label={`${g.name} Genius에서 보기`}
-                    className="flex h-8 w-6 items-center justify-center text-[#B4B4B8] hover:text-black"
+                    className="flex h-8 w-6 shrink-0 items-center justify-center text-[#B4B4B8] hover:text-black"
                   >
                     <ExternalLink className="h-3 w-3" />
                   </a>
@@ -429,7 +435,7 @@ export function SwipeCard({
                 <button
                   type="button"
                   onClick={() => setShowAllGenius(true)}
-                  className="min-h-[32px] rounded-full border border-dashed border-[#C4C4C8] px-3 text-[13px] text-[#6E6E73] hover:border-[#6E6E73]"
+                  className="min-h-[32px] whitespace-nowrap rounded-full border border-dashed border-[#C4C4C8] px-3 text-[13px] text-[#6E6E73] hover:border-[#6E6E73]"
                 >
                   +{geniusOnly.length - GENIUS_VISIBLE}명
                 </button>
@@ -438,18 +444,19 @@ export function SwipeCard({
             {singers.map((name, i) => {
               const on = !!focusId && focusId === (card.artistIds?.[i] ?? (i === 0 ? card.primaryArtist : undefined));
               return (
-                <li key={`${name}-${i}`}>
+                <li key={`${name}-${i}`} className="max-w-full">
                   <button
                     type="button"
                     onClick={() => onSinger(i, name)}
                     aria-pressed={on}
-                    title={`${name}가 부른 다른 곡 파기`}
+                    title={`${name} (가수) · 부른 다른 곡 파기`}
                     className={clsx(
-                      "min-h-[32px] rounded-full border px-3 text-[13px]",
+                      "inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
                       on ? "border-black bg-black text-white" : "border-[#E5E5E5] text-black hover:border-black",
                     )}
                   >
-                    {name} <span className={on ? "text-[#D4D4D4]" : "text-[#9A9A9E]"}>가수</span>
+                    <span className="max-w-[150px] truncate">{name}</span>
+                    <span className={clsx("shrink-0", on ? "text-[#D4D4D4]" : "text-[#9A9A9E]")}>가수</span>
                   </button>
                 </li>
               );
@@ -469,24 +476,45 @@ export function SwipeCard({
             </p>
           )}
           <p className="mt-2 text-[11px] text-[#9A9A9E]">
-            크레딧 출처: MusicBrainz
-            {genius && (
+            {spCardId ? (
               <>
-                {" · "}
-                <a href={genius.genius.url ?? "https://genius.com"} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-black">
-                  Genius
+                크레딧 출처:{" "}
+                <a href={spotifyTrackUrl(spCardId)} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-black">
+                  Spotify
                 </a>
+                {" · "}
+                {genius?.genius.url ? (
+                  <a href={genius.genius.url} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-black">
+                    Genius
+                  </a>
+                ) : (
+                  "Genius"
+                )}
+              </>
+            ) : (
+              <>
+                크레딧 출처: MusicBrainz
+                {genius && (
+                  <>
+                    {" · "}
+                    <a href={genius.genius.url ?? "https://genius.com"} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-black">
+                      Genius
+                    </a>
+                  </>
+                )}
               </>
             )}
           </p>
-          <a
-            href={`https://musicbrainz.org/recording/${card.id}`}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-1 inline-block text-[11px] text-[#9A9A9E] underline underline-offset-2 hover:text-black"
-          >
-            크레딧이 틀렸나요? MusicBrainz에서 고치기
-          </a>
+          {!spCardId && (
+            <a
+              href={`https://musicbrainz.org/recording/${card.id}`}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-1 inline-block text-[11px] text-[#9A9A9E] underline underline-offset-2 hover:text-black"
+            >
+              크레딧이 틀렸나요? MusicBrainz에서 고치기
+            </a>
+          )}
         </section>
 
         {level && (

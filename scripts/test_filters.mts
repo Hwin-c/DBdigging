@@ -19,8 +19,10 @@ import {
 } from "../src/lib/filters.ts";
 import { looseSameName, mergeCredits, sameName } from "../src/lib/credits.ts";
 import { candidateNames, judge } from "../src/lib/geniusLink.ts";
-import { artistInQuery, titleIsQuery } from "../src/lib/startSearch.ts";
-import { decayPeople, WEIGHT } from "../src/lib/deck.ts";
+import { artistInQuery, dedupeSpotifyTracks, organizeSpotifyResults, titleIsQuery } from "../src/lib/startSearch.ts";
+import { decayPeople, filterSingerSpotifyTracks, isTransientLookupError, personStatusNotice, WEIGHT } from "../src/lib/deck.ts";
+import { MbError } from "../src/lib/mb/client.ts";
+import { ProxyError } from "../src/lib/proxy.ts";
 
 let failed = 0;
 let passed = 0;
@@ -169,6 +171,108 @@ check("가수 없는 질의: 다른 곡", titleIsQuery(t("Run For Roses", [["NMI
   people.get("o3")!.weight = WEIGHT.MIN;
   decayPeople(people, { pinned });
   check("시작 곡 인물 넘기기 MIN(0.2)도 감쇠로 빠지지 않음", people.get("o3")?.weight, WEIGHT.MIN);
+}
+
+// ── [1] 소진 오판 방지·문구 구분·가수 축 Spotify 보충 필터 ──
+check("일시 오류 판별: MB 503", isTransientLookupError(new MbError("busy", 503)), true);
+check("일시 오류 판별: Proxy 429", isTransientLookupError(new ProxyError(429)), true);
+check("일시 오류 판별: 네트워크 TypeError", isTransientLookupError(new TypeError("Failed to fetch")), true);
+check("일시 오류 판별: MB 404는 일시 오류 아님", isTransientLookupError(new MbError("not found", 404)), false);
+check(
+  "문구: 조회 실패",
+  personStatusNotice("OBSG", { personId: "obsg", failed: true, madeCards: 0, priorSeenCount: 0 }),
+  { text: "OBSG의 곡을 불러오지 못했어요. 잠시 뒤 다시 시도할게요" },
+);
+check(
+  "문구: 이전 세션 seen 때문에 후보 0",
+  personStatusNotice("제휘", { personId: "jh", madeCards: 0, priorSeenCount: 3 }),
+  { text: "제휘의 곡은 전에 다 봤어요", action: { label: "다시 보기", personId: "jh" } },
+);
+check(
+  "문구: 이번 세션에서 다 봄",
+  personStatusNotice("제휘", { personId: "jh", madeCards: 2, priorSeenCount: 1 }),
+  { text: "제휘의 곡 중 찾을 수 있는 곡은 다 봤어요" },
+);
+{
+  const sp = (id: string, name: string, aid: string, aname: string, isrc: string, ms = 200_000, date = "2020-01-03") => ({
+    id,
+    name,
+    artists: [{ id: aid, name: aname }],
+    album: { name: "오방신과", release_date: date, image: null },
+    isrc,
+    duration_ms: ms,
+  });
+  const filtered = filterSingerSpotifyTracks(
+    [
+      sp("1", "어랑브루지", "obsgId", "OBSG", "KRMIM2008617"),
+      sp("2", "허송세월말어라", "obsgId", "OBSG", "KRMIM2008610"),
+      sp("3", "싫은 민요 - 2023 Remastered Version", "obsgId", "OBSG", "KSA012283353"),
+      sp("4", "어랑브루지 (Inst.)", "obsgId", "OBSG", "KRMIM2008699"),
+      sp("5", "짧은 인트로", "obsgId", "OBSG", "KRMIM2008600", 25_000),
+      sp("6", "OBSESSION", "otherId", "lamont4u", "QT3FF2669021"),
+    ],
+    "OBSG",
+    { knownIsrc: "KRMIM2008610", today: "2026-11-30" },
+  );
+  check("OBSG 보충 필터: 가수 ID 일치 + 버전·반주·비곡 제외", filtered.tracks.map((x) => x.name), ["어랑브루지", "허송세월말어라"]);
+}
+
+// ── [2] 검색 결과 합치기·커버 접기 ("밤편지", "싫은 날" 실제 Spotify 응답 사례) ──
+{
+  const tr = (
+    id: string,
+    name: string,
+    aid: string,
+    aname: string,
+    album: string,
+    date: string,
+    isrc: string | null,
+    nameEn?: string,
+  ) => ({
+    id,
+    name,
+    artists: [{ id: aid, name: aname, ...(nameEn ? { nameEn } : {}) }],
+    album: { name: album, release_date: date, image: null },
+    isrc,
+    duration_ms: 230_000,
+  });
+
+  const nightLetter = organizeSpotifyResults(
+    [
+      tr("iu1", "밤편지", "iu", "아이유", "밤편지", "2017-03-24", "KRA381700611", "IU"),
+      tr("h1", "night letter", "ho", "Hoonnie", "hoonnie bootleg v2", "2026-08-11", "QT6G32631635"),
+      tr("iu2", "밤편지", "iu", "아이유", "Palette", "2017-04-21", "KRA381700868", "IU"),
+      tr("fm", "밤편지 [피아노]", "flow", "Flow Music", "가요 피아노", "2024-01-11", "QZPJ32326882"),
+      tr("pa", "밤편지", "part", "Piano Art", "카페에서 듣기 좋은 가요 발라드 감성 피아노 모음집", "2019-03-13", "KRRAR1907289"),
+      tr("pg", "밤편지", "pguy", "Piano Guy", "피아노로 듣는 발라드 인기가요 2", "2019-10-29", "KRRAR1922546"),
+    ],
+    "밤편지",
+  );
+  check("밤편지: 중복 합쳐 가장 이른 발매 1곡만 위", nightLetter.matched.map((x) => `${x.id}:${x.album.release_date}`), ["iu1:2017-03-24"]);
+  check(
+    "밤편지: Flow Music·Piano Art·Piano Guy 모두 다른 결과로 접힘",
+    ["fm", "pa", "pg"].every((id) => nightLetter.others.some((x) => x.id === id)),
+    true,
+  );
+  check("밤편지: Palette 중복본 제거됨", nightLetter.others.some((x) => x.id === "iu2"), false);
+
+  const badDay = organizeSpotifyResults(
+    [
+      tr("bd2", "싫은 날", "iu", "아이유", "Modern Times - Epilogue", "2013-12-20", "KRA381205845", "IU"),
+      tr("bd1", "싫은 날", "iu", "아이유", "Modern Times", "2013-10-08", "KRA381205197", "IU"),
+      tr("bgm", "싫은 날", "bgmt", "BGM Teacher", "봄냄새 맡으러 가자 (PICNIC)", "2026-09-14", "KRMIM2008325"),
+      tr("s1", "아무 말도 하기 싫은 날", "sonn", "SONN985", "아무 말도 하기 싫은 날", "2025-08-20", "QZTB72553239"),
+      tr("s2", "아무 말도 하기 싫은 날", "sonn", "SONN985", "혼잣말로 시작된 노래", "2025-06-20", "QZTB72553239"),
+      tr("mr", "싫은 날(87806) MR", "ky", "KY Noraebang", "2030 여자 발라드 MR", "2021-08-30", "QZNCB2166247"),
+    ],
+    "싫은 날",
+  );
+  check("싫은 날: 이른 발매(2013-10-08) 대표 1곡만 위", badDay.matched.map((x) => `${x.id}:${x.album.release_date}`), ["bd1:2013-10-08"]);
+  check("싫은 날: BGM Teacher·MR 접힘", ["bgm", "mr"].every((id) => badDay.others.some((x) => x.id === id)), true);
+  check("싫은 날: 같은 ISRC 중복은 이른 발매(s2)로 합침", dedupeSpotifyTracks([
+    tr("s1", "아무 말도 하기 싫은 날", "sonn", "SONN985", "A", "2025-08-20", "QZTB72553239"),
+    tr("s2", "아무 말도 하기 싫은 날", "sonn", "SONN985", "B", "2025-06-20", "QZTB72553239"),
+  ]).map((x) => x.id), ["s2"]);
 }
 
 console.log(`${passed} passed, ${failed} failed`);
