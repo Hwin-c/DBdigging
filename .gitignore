@@ -38,3 +38,6 @@ yarn-error.log*
 
 # 정적 크레딧 색인 (scripts/build_index.py 출력, 용량이 커서 커밋하지 않음)
 /public/idx/
+
+# Vercel CLI 로컬 설정 (proxy 프로젝트 연결 정보)
+proxy/.vercel

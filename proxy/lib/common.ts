@@ -33,6 +33,9 @@ function corsHeaders(origin: string): Record<string, string> {
 
 /* ───────── 응답 ───────── */
 
+/** 캐시되는 응답의 Vary */
+export const VARY_CACHED = "Origin, Accept-Language";
+
 /** 성공 응답 캐시: CDN 1일, 그 뒤 1주일은 오래된 응답을 주면서 뒤에서 갱신 */
 export const CACHE_OK = "public, s-maxage=86400, stale-while-revalidate=604800";
 
@@ -43,6 +46,8 @@ export function json(body: unknown, status: number, origin: string | null, extra
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": status === 200 ? CACHE_OK : "no-store",
       ...(origin ? corsHeaders(origin) : {}),
+      // 캐시되는 응답은 Origin(Allow-Origin 값)과 Accept-Language(곡 제목 언어)마다 따로 저장
+      ...(status === 200 ? { Vary: VARY_CACHED } : {}),
       ...extra,
     },
   });

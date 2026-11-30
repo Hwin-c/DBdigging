@@ -32,7 +32,7 @@ export async function GET(req: Request): Promise<Response> {
       const hit = items.filter((t) => artistInQuery(t, q));
       items = [...hit, ...items.filter((t) => !hit.includes(t))];
     }
-    return json({ q, items }, 200, origin, { Vary: "Origin, Accept-Language" });
+    return json({ q, items }, 200, origin);
   } catch (e) {
     if (e instanceof UpstreamError) return upstreamResponse(e, origin);
     return json({ error: "검색 실패", status: 500, retryAfter: null }, 500, origin);

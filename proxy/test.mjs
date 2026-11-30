@@ -25,6 +25,54 @@ const call = (fn, path, { origin = PROD, ip = "10.0.0.1", lang, method = "GET" }
     }),
   );
 
+/* ── 캐시: Vary(Origin, Accept-Language)를 따르는 CDN 흉내. 허용 Origin마다 따로 저장되는지 ── */
+{
+  log("## 캐시 (Vary 흉내)");
+  const store = new Map(); // URL → [{vary: [[헤더, 값]], acao}]
+  const reqHeaders = (o) => ({ origin: o.origin ?? "", "accept-language": o.lang ?? "" });
+  async function viaCache(fn, path, o) {
+    const rh = reqHeaders(o);
+    const hit = (store.get(path) ?? []).find((e) => e.vary.every(([h, v]) => (rh[h] ?? "") === v));
+    if (hit) return { hit: true, acao: hit.acao, status: 200 };
+    const res = await call(fn, path, o);
+    await res.text();
+    const vary = (res.headers.get("vary") ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const acao = res.headers.get("access-control-allow-origin");
+    if (res.status === 200 && /s-maxage/.test(res.headers.get("cache-control") ?? "")) {
+      check(`${path.split("?")[0]} 200 응답 Vary "${res.headers.get("vary")}"`, vary.includes("origin") && vary.includes("accept-language"));
+      store.set(path, [...(store.get(path) ?? []), { vary: vary.map((h) => [h, rh[h] ?? ""]), acao }]);
+    }
+    return { hit: false, acao, status: res.status };
+  }
+  const PREVIEW = "https://db-digging--mvp-dmq0dy9t.web.app";
+  const LOCAL = "http://localhost:3000";
+  for (const [fn, path] of [
+    [search, `/api/search?q=${encodeURIComponent("Supernova aespa")}&limit=3`],
+    [credits, `/api/credits?title=Supernova&artist=aespa`],
+  ]) {
+    const name = path.split("?")[0];
+    for (const [o, wantHit] of [
+      [{ origin: PROD }, false],
+      [{ origin: PREVIEW }, false],
+      [{ origin: LOCAL }, false],
+      [{ origin: PROD }, true],
+      [{ origin: PREVIEW }, true],
+      [{ origin: PROD, lang: "ko" }, false],
+    ]) {
+      const r = await viaCache(fn, path, o);
+      check(
+        `${name} ${o.origin}${o.lang ? " +ko" : ""}: ${r.hit ? "캐시 적중" : "새로 받음"}, Allow-Origin ${r.acao === o.origin ? "요청과 같음" : r.acao}`,
+        r.hit === wantHit && r.acao === o.origin,
+      );
+    }
+    check(`${name}: 같은 주소가 Origin·언어별로 ${store.get(path)?.length}개로 따로 저장`, store.get(path)?.length === 4);
+  }
+  if (process.argv.includes("--only=cache")) {
+    log(`\n${failed ? `실패 ${failed}건` : "모두 통과"}`);
+    process.exit(failed ? 1 : 0);
+  }
+}
+
 const SONGS = [
   ["밤편지", "IU"],
   ["LA chA TA", "f(x)"],
