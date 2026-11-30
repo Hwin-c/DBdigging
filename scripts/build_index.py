@@ -42,7 +42,7 @@ import shutil
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import duckdb
 from duckdb.sqltypes import BOOLEAN, VARCHAR
@@ -57,6 +57,13 @@ W_SHARD = 3  # 작품ID 앞 글자 수
 # ("2013"을 그대로 비교하면 "2013-04-19"보다 앞서서, 연도만 있는 커버가 원곡보다 이른 것으로 잡힌다)
 DATE_KEY_SQL = """CASE length(date) WHEN 4 THEN date || '-12-31' WHEN 7 THEN date || '-31'
   ELSE coalesce(date, '9999') END"""
+# 발매 전 판단용: 정밀도가 낮은 날짜는 그 기간의 첫날로 본다 ("2026" → 2026-01-01, 올해 안이면 이미 나온 것으로)
+DATE_START_SQL = """CASE length(date) WHEN 4 THEN date || '-01-01' WHEN 7 THEN date || '-01'
+  ELSE coalesce(date, '9999') END"""
+
+# 노래가 아닌 트랙 (src/lib/filters.ts NON_SONG와 같음)
+NON_SONG_MIN_LENGTH_MS = 60_000
+PROMO_STATUSES = ("Promotion", "Bootleg")
 
 ROLE_CODE_SQL = """CASE role WHEN '작곡' THEN 'C' WHEN '작사' THEN 'L' WHEN '작사·작곡' THEN 'W'
   WHEN '편곡' THEN 'A' ELSE 'O' END"""
@@ -66,22 +73,35 @@ ROLE_CODE_SQL = """CASE role WHEN '작곡' THEN 'C' WHEN '작사' THEN 'L' WHEN 
 BACKING_WORDS = re.compile(r"(?:^|[\W_])(inst\.?|instrumental|karaoke|off ?vocal)(?=$|[\W_])", re.I)
 BACKING_KO = re.compile(r"반주|노래방")
 MR_UPPER = re.compile(r"(?:^|[\W_])MR(?![.]|[^\W_])")
-MR_IN_BRACKETS = re.compile(r"[(\[{][^)\]}]*\bmr\b(?!\.)[^)\]}]*[)\]}]", re.I)
+MR_IN_BRACKETS = re.compile(r"[(\[{（【「『［][^)\]}）】」』］]*\bmr\b(?!\.)[^)\]}）】」』］]*[)\]}）】」』］]", re.I)
 VERSION_WORDS = re.compile(
-    r"(?:^|[\W_])(ver\.?|version|remix|remixed|mix|edit|live|acoustic|demo|sped ?up|slowed|japanese|english"
-    r"|chinese|korean|spanish|reprise|rearranged|bonus)(?=$|[\W_])",
+    r"(?:^|[\W_])(ver\.?|version|remix|remixed|mix|edit|live|acoustic|demo|sped ?up|slowed|japanese|jpn|english|eng"
+    r"|chinese|chn|mandarin|korean|kor|spanish|thai|reprise|rearranged|bonus)(?=$|[\W_])",
     re.I,
 )
-VERSION_KO = re.compile(r"버전|리믹스|라이브|일본어|영어")
-BRACKETS = re.compile(r"[(\[{][^)\]}]*[)\]}]")
-DASH = re.compile(r"\s[-–]\s")
+VERSION_KO = re.compile(r"버전|리믹스|라이브|일본어|영어|중국어|한국어")
+# 괄호 (반각·전각), 물결 "～ver.～", 끝의 "-Japanese ver.-", 끝의 "Japanese Version", " - " 뒤
+BRACKETS = re.compile(r"[(\[{（【「『［][^)\]}）】」』］]*[)\]}）】」』］]")
+WAVES = re.compile(r"[～~〜]([^～~〜]+)[～~〜]")
+HYPHEN_TAIL = re.compile(r"(?:^|\s)-([^-]+)-\s*$")
+PLAIN_LANG_TAIL = re.compile(
+    r"\s((?:japanese|jpn|jp|english|eng|chinese|chn|mandarin|korean|kor|spanish|thai)\s+ver(?:\.|sion)?)\s*$", re.I
+)
+DASH = re.compile(r"\s[-–—]\s")
 
 
 def title_suffix(title: str) -> str:
-    """제목에서 괄호 부분과 " - " 뒤 부분 (버전 표기가 붙는 자리)"""
-    brackets = " ".join(BRACKETS.findall(title))
-    dashed = " ".join(DASH.split(title)[1:])
-    return f"{brackets} {dashed}"
+    """제목에서 버전 표기가 붙는 자리 (filters.ts titleSuffix와 같음)"""
+    parts = list(BRACKETS.findall(title))
+    parts += WAVES.findall(title)
+    h = HYPHEN_TAIL.search(title)
+    if h:
+        parts.append(h.group(1))
+    pl = PLAIN_LANG_TAIL.search(title)
+    if pl:
+        parts.append(pl.group(1))
+    parts.append(" ".join(DASH.split(title)[1:]))
+    return " ".join(parts)
 
 
 def is_backing_track(title: str, dis: str = "") -> bool:
@@ -105,6 +125,17 @@ def excluded(title: str | None) -> bool:
     if not title:
         return False
     return is_backing_track(title) or is_version_recording(title)
+
+
+def is_non_song(length_ms: int | None, only_promo: bool) -> bool:
+    """노래가 아닌 트랙: 길이를 알면 60초 미만, Official 없이 Promotion·Bootleg로만 나옴.
+    release-group 부가 유형(Spokenword 등)은 입력 TSV에 없어 색인에서는 적용하지 못한다."""
+    return bool((length_ms and length_ms < NON_SONG_MIN_LENGTH_MS) or only_promo)
+
+
+def is_unreleased(start_date: str | None, today: str) -> bool:
+    """첫 발매일(기간의 첫날)이 오늘보다 늦으면 발매 전"""
+    return bool(start_date) and start_date != "9999" and start_date > today
 
 
 def selftest() -> None:
@@ -134,9 +165,31 @@ def selftest() -> None:
         "Mix Tape": False,
         "Flutter": False,
         "Love Shot - Remix": True,
+        # 2026-11-30 추가: 버전 표기 형식 확장
+        "Birthday Wish -Japanese ver.-": True,
+        "Birthday Wish": False,
+        "Song ～ver.～": True,
+        "Song（Japanese ver.）": True,
+        "Song【Live】": True,
+        "Song Japanese Version": True,
+        "Song (Jpn Ver.)": True,
+        "아이와 나의 바다": False,
+        "Up - Down": False,
     }
+    backing.update({"아이와 나의 바다 (Inst.)": True, "Song（Inst.）": True, "Song「MR」": True})
     bad = [t for t, want in backing.items() if is_backing_track(t) != want]
     bad += [t for t, want in version.items() if is_version_recording(t) != want]
+    # 노래가 아닌 트랙·발매 전 (NMIXX "About Music" 18초·홍보용만, "Birthday Wish -Japanese ver.-" 2026-12-09)
+    checks = {
+        "18초": is_non_song(18_000, False),
+        "홍보용만": is_non_song(200_000, True),
+        "3분 Official": not is_non_song(180_000, False),
+        "길이 모름": not is_non_song(None, False),
+        "2026-12-09 발매 전": is_unreleased("2026-12-09", "2026-11-30"),
+        "2026(연도만) 발매됨": not is_unreleased("2026-01-01", "2026-11-30"),
+        "날짜 모름": not is_unreleased("9999", "2026-11-30"),
+    }
+    bad += [k for k, ok in checks.items() if not ok]
     if bad:
         sys.exit(f"filters 규칙이 filters.ts와 다릅니다: {bad}")
 
@@ -197,14 +250,38 @@ def build_tables(con: duckdb.DuckDBPyConnection, inp: str, reuse: bool, t0: floa
             FROM {src(f('recording_occurrences.tsv.gz'), {'r': 'VARCHAR', 'title': 'VARCHAR', 'artist': 'VARCHAR', 'ids': 'VARCHAR', 'len': 'VARCHAR', 'isrc': 'VARCHAR', 'date': 'VARCHAR', 'status': 'VARCHAR'})} o
             WHERE coalesce(o.isrc, '') <> '' AND TRY_CAST(o.r AS UUID) IN (SELECT r FROM need)""",
     )
+    # 녹음 길이 (occ에는 길이 열이 없어 길이만 한 번 더 읽는다). 발매마다 다를 수 있어 중앙값
+    step(
+        "rec_len",
+        f"""SELECT TRY_CAST(o.r AS UUID) r, median(TRY_CAST(o.len AS BIGINT)) len
+            FROM {src(f('recording_occurrences.tsv.gz'), {'r': 'VARCHAR', 'title': 'VARCHAR', 'artist': 'VARCHAR', 'ids': 'VARCHAR', 'len': 'VARCHAR', 'isrc': 'VARCHAR', 'date': 'VARCHAR', 'status': 'VARCHAR'})} o
+            WHERE coalesce(o.isrc, '') <> '' AND coalesce(o.len, '') <> ''
+              AND TRY_CAST(o.r AS UUID) IN (SELECT r FROM need)
+            GROUP BY 1""",
+    )
+    # YouTube 영상 ID: 녹음마다 가장 많이 연결된 것 하나 (watch?v=, youtu.be/, music.youtube.com, /embed/)
+    step(
+        "rec_yt",
+        f"""SELECT r, arg_max(v, {{'n': n, 'v': v}}) v FROM (
+              SELECT TRY_CAST(r AS UUID) r,
+                     regexp_extract(u, '(?:[?&]v=|youtu\\.be/|/embed/|/shorts/)([A-Za-z0-9_-]{{11}})', 1) v,
+                     count(*) n
+              FROM {src(f('recording_youtube_occ.tsv.gz'), {'r': 'VARCHAR', 'u': 'VARCHAR'})}
+              WHERE TRY_CAST(r AS UUID) IN (SELECT r FROM need)
+              GROUP BY 1, 2)
+            WHERE v <> '' GROUP BY r""",
+    )
     # 녹음 합치기: 제목·가수는 Official이고 이른 발매 기준
     step(
         "rec",
         f"""SELECT r,
               arg_min(title, {{'o': status IS DISTINCT FROM 'Official', 'd': {DATE_KEY_SQL}}}) title,
               arg_min(artist, {{'o': status IS DISTINCT FROM 'Official', 'd': {DATE_KEY_SQL}}}) artist,
+              arg_min(ids, {{'o': status IS DISTINCT FROM 'Official', 'd': {DATE_KEY_SQL}}}) ids,
               min({DATE_KEY_SQL}) first_date,
+              min({DATE_START_SQL}) start_date,
               bool_or(status = 'Official') official,
+              bool_and(coalesce(status, '') IN {PROMO_STATUSES}) only_promo,
               count(*) occ_n
             FROM occ GROUP BY r""",
     )
@@ -225,11 +302,18 @@ def build_tables(con: duckdb.DuckDBPyConnection, inp: str, reuse: bool, t0: floa
               WHERE i <> '' GROUP BY r, i)
             GROUP BY r""",
     )
+    # 대표 녹음: 반주·버전 녹음, 노래가 아닌 트랙(60초 미만·홍보용만), 발매 전 녹음은 뺀다
+    today = date.today().isoformat()
     step(
         "rep",
-        """SELECT wr.w, rec.r, rec.title, rec.artist, rec.first_date, ri.isrc, rs.isrcs
+        f"""SELECT wr.w, rec.r, rec.title, rec.artist, rec.first_date, ri.isrc, rs.isrcs,
+                   rl.len, ry.v yt, len(string_split(coalesce(rec.ids, ''), ';')) n
             FROM wr JOIN rec USING (r) JOIN rec_isrc ri USING (r) JOIN rec_isrcs rs USING (r)
+                 LEFT JOIN rec_len rl USING (r) LEFT JOIN rec_yt ry USING (r)
             WHERE NOT excluded(rec.title)
+              AND NOT rec.only_promo
+              AND (rl.len IS NULL OR rl.len >= {NON_SONG_MIN_LENGTH_MS})
+              AND rec.start_date <= '{today}'
             QUALIFY row_number() OVER (
               PARTITION BY wr.w ORDER BY rec.official DESC, rec.first_date, rec.occ_n DESC, rec.r) = 1""",
     )
@@ -272,6 +356,12 @@ def make_work(row) -> dict:
     if isrcs and isrcs != [row[7]]:  # 대표 ISRC와 같은 하나뿐이면 생략해 용량을 아낀다
         r["is"] = isrcs
     r["y"] = year(row[8])
+    if row[10]:
+        r["l"] = round(row[10] / 1000)  # 길이 (초): 미리듣기 결과 길이 검사용
+    if row[11]:
+        r["yt"] = row[11]  # YouTube 영상 ID (최대 1개)
+    if row[12] and row[12] > 1:
+        r["n"] = row[12]  # artist-credit 수: 가수 칩을 나눌 때 그룹명 안의 &와 구분
     return {"t": row[2], "c": row[3] or [], "r": r}
 
 
@@ -342,7 +432,8 @@ def main() -> None:
     works_sql = f"""
         SELECT substr(rep.w::VARCHAR, 1, {W_SHARD}) sh, rep.w::VARCHAR w, coalesce(works.t, rep.title) t,
                (SELECT list([wc.p::VARCHAR, wc.code] ORDER BY wc.code, wc.p) FROM wc WHERE wc.w = rep.w) c,
-               rep.r::VARCHAR r, rep.title rt, rep.artist ra, rep.isrc, rep.first_date, rep.isrcs
+               rep.r::VARCHAR r, rep.title rt, rep.artist ra, rep.isrc, rep.first_date, rep.isrcs,
+               rep.len, rep.yt, rep.n
         FROM rep LEFT JOIN works ON works.w = rep.w
         ORDER BY sh"""
     n_works = write_shards(
@@ -384,7 +475,7 @@ def main() -> None:
         "counts": {"people": n_people, "works": n_works, "files": len(sizes) + 1},
         "shards": {
             "p": f"p/{{인물ID 앞 {P_SHARD}글자}}.json → {{인물ID: {{n, d?, w: [[작품ID, 역할코드]]}}}}",
-            "w": f"w/{{작품ID 앞 {W_SHARD}글자}}.json → {{작품ID: {{t, c: [[인물ID, 역할코드]], r: {{id, t, a, i, is?, y}}}}}}",
+            "w": f"w/{{작품ID 앞 {W_SHARD}글자}}.json → {{작품ID: {{t, c: [[인물ID, 역할코드]], r: {{id, t, a, i, is?, y, l?, yt?, n?}}}}}}",
         },
         "roles": {"C": "작곡", "L": "작사", "W": "작사·작곡", "A": "편곡", "O": "그 밖"},
         "license": "Data: MusicBrainz (CC0)",
