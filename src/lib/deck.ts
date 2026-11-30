@@ -842,10 +842,11 @@ export class Deck {
       this.emit();
       void this.collect();
     };
-    const opts = () => ({ low: true as const, signal: ctl.signal, peers: [...linkedIds] });
+    // 먼저 하는 작곡·편곡 연결은 보통 우선순위 (미리듣기 등 낮은 순위 요청보다 앞서 대기 시간 안에 끝나도록)
+    const opts = (low = true) => ({ low, signal: ctl.signal, peers: [...linkedIds] });
     const retry: GeniusPerson[] = [];
     for (const p of people) {
-      const linked = await linkGeniusPerson(p.name, opts());
+      const linked = await linkGeniusPerson(p.name, opts(!first.includes(p)));
       if (ctl.signal.aborted) return;
       if (!linked && transientFail(p.name)) retry.push(p);
       add(p, linked);
