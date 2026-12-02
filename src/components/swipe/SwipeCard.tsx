@@ -7,14 +7,12 @@ import {
   PERFORMER_ROLE,
   josaIga,
   simLevel,
-  soundDiff,
   spotifyIdOf,
   type CardPerson,
   type DeckCard,
   type SoundMode,
   type Via,
 } from "@/lib/deck";
-import { similarity } from "@/lib/audio";
 import { mergeCredits, roleRank } from "@/lib/credits";
 import { linkedNow } from "@/lib/geniusLink";
 import { spotifyTrackFor, spotifyTrackUrl } from "@/lib/proxy";
@@ -240,27 +238,24 @@ export function SwipeCard({
   keptLikes?: number;
 }) {
   const { drag, handlers } = useSwipe({ onSwipe, onTap });
+  void mode;
   const playing = status === "playing";
   const loadingPreview = status === "loading";
   const blocked = status === "blocked";
-  const level = !card.isOrigin && base && card.features ? simLevel(base, card.features) : null;
-  const diffs = !card.isOrigin && base && card.features ? soundDiff(base, card.features) : [];
-  const noPreview = card.preview === null;
-  // 선택한 방향과 관련된 값 하나를 시작 곡과 막대로 비교 (숫자는 보이지 않는다)
   const f = card.features;
+  const level = !card.isOrigin && base && f ? simLevel(base, f) : null;
+  const missingFeatures = !card.isOrigin && (f === null || base === null);
+  const [soundHelpOpen, setSoundHelpOpen] = useState(false);
+  const noPreview = card.preview === null;
   const clamp = (x: number) => Math.max(0, Math.min(1, x));
-  const bar =
-    !card.isOrigin && base && f && (mode === "energetic" || mode === "calm")
-      ? {
-          label: "에너지",
-          rows: [
-            { name: baseTitle ?? "시작 곡", v: clamp(base.energy), strong: false },
-            { name: "이 곡", v: clamp(f.energy), strong: true },
-          ],
-        }
-      : !card.isOrigin && base && f && mode === "new"
-        ? { label: "분위기 차이", rows: [{ name: "이 곡", v: clamp((1 - similarity(base, f)) / 0.5), strong: true }] }
-        : null;
+  const soundBars =
+    !card.isOrigin && base && f
+      ? [
+          { label: "에너지", baseV: clamp(base.energy), curV: clamp(f.energy) },
+          { label: "밝기", baseV: clamp(base.valence), curV: clamp(f.valence) },
+          { label: "어쿠스틱", baseV: clamp(base.acousticness), curV: clamp(f.acousticness) },
+        ]
+      : null;
   // 이 곡을 만든 사람: 색인 카드는 작품 조각의 크레딧(이름을 받는 동안은 데려온 사람), API 카드는 지금 가진 정보
   const makers: CardPerson[] =
     card.credits ??
@@ -603,28 +598,72 @@ export function SwipeCard({
           )}
         </section>
 
-        {level && (
-          <p className="mt-3 text-[14px] leading-relaxed text-[#6E6E73]">
-            {!card.contrast && <span className="font-semibold text-black">{level}</span>}
-            {!card.contrast && diffs.length > 0 && <span>, </span>}
-            {diffs.length > 0 ? `${baseTitle ?? "시작 곡"}보다 ${diffs.join(", ")} 곡` : card.contrast ? "" : " 분위기"}
-          </p>
-        )}
+        {level && soundBars && base && f && (
+          <section aria-label="소리 비교" className="mt-4 border-t border-[#EFEFEF] pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[14px] font-bold tracking-[-0.01em] text-black">{level}</span>
+                <button
+                  type="button"
+                  onClick={() => setSoundHelpOpen((v) => !v)}
+                  aria-expanded={soundHelpOpen}
+                  aria-label="소리 비교 기준 설명"
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-[#D4D4D4] text-[11px] font-semibold leading-none text-[#6E6E73] hover:border-black hover:text-black"
+                >
+                  ?
+                </button>
+              </div>
+              {base.tempo > 0 && f.tempo > 0 && (
+                <span className="text-[12px] text-[#6E6E73] tabular-nums">
+                  BPM {Math.round(base.tempo)} → {Math.round(f.tempo)}
+                </span>
+              )}
+            </div>
 
-        {bar && (
-          <div className="mt-3" aria-label={`${bar.label}: 시작 곡과 비교`}>
-            <p className="text-[12px] text-[#9A9A9E]">{bar.label}</p>
-            <div className="mt-1 space-y-1">
-              {bar.rows.map((r) => (
-                <div key={r.name} className="flex items-center gap-2">
-                  <span className="w-[56px] shrink-0 truncate text-[11px] text-[#6E6E73]">{r.name}</span>
-                  <div className="h-1 flex-1 rounded-full bg-[#EFEFEF]">
-                    <div className={clsx("h-1 rounded-full", r.strong ? "bg-black" : "bg-[#B4B4B8]")} style={{ width: `${Math.round(r.v * 100)}%` }} />
+            {soundHelpOpen && (
+              <p className="mt-1.5 rounded-[4px] bg-[#FAFAFB] px-2.5 py-2 text-[12px] leading-relaxed text-[#6E6E73]">
+                에너지·밝기·춤·어쿠스틱·빠르기 5가지를 비교해, 실제 곡들끼리 비교했을 때 가까운 쪽 20% 안이면
+                &apos;매우 비슷&apos;, 50% 안이면 &apos;비슷&apos;이에요.
+              </p>
+            )}
+
+            <div className="mt-2.5 space-y-2">
+              {soundBars.map((row) => (
+                <div key={row.label} className="flex items-center gap-2.5">
+                  <span className="w-[52px] shrink-0 text-[12px] text-[#6E6E73]">{row.label}</span>
+                  <div className="flex flex-1 flex-col gap-1">
+                    <div className="h-[4px] w-full overflow-hidden rounded-full bg-[#F2F2F4]">
+                      <div
+                        className="h-full rounded-full bg-[#B4B4B8]"
+                        style={{ width: `${Math.round(row.baseV * 100)}%` }}
+                      />
+                    </div>
+                    <div className="h-[5px] w-full overflow-hidden rounded-full bg-[#F2F2F4]">
+                      <div
+                        className="h-full rounded-full bg-black"
+                        style={{ width: `${Math.round(row.curV * 100)}%` }}
+                      />
+                    </div>
                   </div>
                 </div>
               ))}
             </div>
-          </div>
+
+            <div className="mt-2 flex items-center gap-3 text-[11px] text-[#9A9A9E]">
+              <span className="inline-flex items-center gap-1">
+                <span aria-hidden className="inline-block h-[4px] w-3 rounded-full bg-[#B4B4B8]" />
+                {baseTitle ? `시작 곡 (${baseTitle})` : "시작 곡"}
+              </span>
+              <span className="inline-flex items-center gap-1 text-[#444]">
+                <span aria-hidden className="inline-block h-[5px] w-3 rounded-full bg-black" />
+                이 곡
+              </span>
+            </div>
+          </section>
+        )}
+
+        {missingFeatures && (
+          <p className="mt-3 text-[13px] text-[#9A9A9E]">소리 정보가 없어 비교하지 못했어요</p>
         )}
 
         {(loadingPreview || blocked) && (
