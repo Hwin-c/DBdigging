@@ -1,4 +1,4 @@
-import { getFeatures, similarity, type AudioFeatures } from "./audio";
+import { getFeatures, normTempo, similarity, type AudioFeatures } from "./audio";
 import { AbortedError } from "./cache";
 import { isBackingTrack, isMedleyTitle, isNonSong, isUnreleased, isVersionRecording } from "./filters";
 import {
@@ -109,14 +109,24 @@ export const WEIGHT = {
 export const PERFORMER_ROLE = "노래";
 
 export const SOUND = {
-  /** energy·valence·danceability·acousticness 차이 기준 */
+  /** energy·valence·danceability·acousticness 차이 기준 (표본 에너지 중앙 차이 0.30의 절반 수준) */
   DIFF: 0.15,
-  /** tempo 상대 차이 기준 (15%) */
-  TEMPO_RATIO: 0.15,
+  /** tempo(60~180 BPM → 0~1 정규화) 차이 기준 (0.15 = 18 BPM) */
+  TEMPO_DIFF: 0.15,
   MAX_PHRASES: 2,
-  /** 유사도 3단계 경계 (1 − 유클리드 거리/3 기준) */
-  SIM_VERY: 0.82,
-  SIM_SIMILAR: 0.7,
+  /**
+   * 5차원 유클리드 거리 ÷ √5 분포(실제 220곡 · 무작위 2,000쌍, seed 20261203) 기반 경계 (docs/sound.md):
+   * - 하위 20% 거리 p20 = 0.2342 → 거리 <= 0.23 (유사도 >= 0.77) "매우 비슷"
+   * - 하위 50% 거리 p50 = 0.3526 → 거리 <= 0.35 (유사도 >= 0.65) "비슷"
+   * - 그 위(거리 > 0.35, 유사도 < 0.65) "다른 분위기"
+   */
+  DIST_VERY: 0.23,
+  DIST_SIMILAR: 0.35,
+  SIM_VERY: 0.77,
+  SIM_SIMILAR: 0.65,
+  /** 방향 판정 기준: 더 신나게(energy +0.08 이상), 더 잔잔하게(energy -0.08 이상 또는 acousticness +0.10 이상) */
+  MODE_ENERGY: 0.08,
+  MODE_CALM_ACOUSTIC: 0.1,
 } as const;
 
 /** 소리 방향: 대기열 정렬 기준만 바꾼다 */
@@ -128,20 +138,22 @@ export const SOUND_MODES: Array<{ id: SoundMode; label: string }> = [
   { id: "new", label: "다른 분위기" },
 ];
 
-/** 방향 알림에서 '맞는 곡'으로 세는 에너지 차이 (이보다 작으면 방향이 느껴지지 않는다) */
-const MODE_MIN_ENERGY_DIFF = 0.05;
+const EPS = 1e-9;
 
 /** 이 곡이 선택한 소리 방향에 맞는지 (알림의 곡 수 계산용) */
 export function modeMatch(mode: SoundMode, base: AudioFeatures, f: AudioFeatures): boolean {
   switch (mode) {
     case "energetic":
-      return f.energy - base.energy >= MODE_MIN_ENERGY_DIFF;
+      return f.energy - base.energy >= SOUND.MODE_ENERGY - EPS;
     case "calm":
-      return base.energy - f.energy >= MODE_MIN_ENERGY_DIFF;
+      return (
+        base.energy - f.energy >= SOUND.MODE_ENERGY - EPS ||
+        f.acousticness - base.acousticness >= SOUND.MODE_CALM_ACOUSTIC - EPS
+      );
     case "new":
-      return similarity(base, f) < SOUND.SIM_SIMILAR;
+      return similarity(base, f) < SOUND.SIM_SIMILAR - EPS;
     default:
-      return similarity(base, f) >= SOUND.SIM_SIMILAR;
+      return similarity(base, f) >= SOUND.SIM_SIMILAR - EPS;
   }
 }
 
@@ -355,10 +367,10 @@ export function soundDiff(base: AudioFeatures, f: AudioFeatures): string[] {
   const out = dims
     .filter((x) => Math.abs(x.d) >= SOUND.DIFF)
     .map((x) => ({ mag: Math.abs(x.d) / SOUND.DIFF, text: x.d > 0 ? x.up : x.down }));
-  if (base.tempo > 0) {
-    const r = (f.tempo - base.tempo) / base.tempo;
-    if (Math.abs(r) >= SOUND.TEMPO_RATIO)
-      out.push({ mag: Math.abs(r) / SOUND.TEMPO_RATIO, text: r > 0 ? "더 빠른" : "더 느린" });
+  if (base.tempo > 0 && f.tempo > 0) {
+    const dt = normTempo(f.tempo) - normTempo(base.tempo);
+    if (Math.abs(dt) >= SOUND.TEMPO_DIFF)
+      out.push({ mag: Math.abs(dt) / SOUND.TEMPO_DIFF, text: dt > 0 ? "더 빠른" : "더 느린" });
   }
   return out
     .sort((a, b) => b.mag - a.mag)
@@ -408,9 +420,9 @@ export function modeScore(mode: SoundMode, base: AudioFeatures | null | undefine
   if (!f) return null;
   switch (mode) {
     case "energetic":
-      return f.energy + 0.5 * f.danceability + 0.3 * Math.min(f.tempo / 200, 1);
+      return f.energy + 0.5 * f.danceability + 0.3 * normTempo(f.tempo);
     case "calm":
-      return -f.energy + 0.5 * f.acousticness - 0.3 * Math.min(f.tempo / 200, 1);
+      return -f.energy + 0.5 * f.acousticness - 0.3 * normTempo(f.tempo);
     case "new":
       return base ? 1 - similarity(base, f) : null;
     default:
@@ -2056,7 +2068,7 @@ export class Deck {
   private byMode(list: DeckCard[]): DeckCard[] {
     const base = this.origin_?.features;
     const fallbackScore =
-      this.mode === "energetic" ? 0.75 : this.mode === "calm" ? -0.3 : this.mode === "new" ? 0.28 : 0.68;
+      this.mode === "energetic" ? 0.75 : this.mode === "calm" ? -0.3 : this.mode === "new" ? 0.35 : 0.6;
     const scoreOf = (c: DeckCard): number | null => {
       const s = modeScore(this.mode, base, c.features);
       if (s != null) return s;

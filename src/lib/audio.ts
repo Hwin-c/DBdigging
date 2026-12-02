@@ -180,39 +180,49 @@ export function featureChips(f: AudioFeatures): FeatureChip[] {
   return chips;
 }
 
-/* ───────────── 유사도 ───────────── */
+/* ───────────── 유사도 (5차원: 에너지·밝기·춤·어쿠스틱·빠르기) ───────────── */
 
-/** [danceability, energy, valence, acousticness, instrumentalness, speechiness, liveness, min(tempo/200,1), (loudness+60)/60] */
-export function featureVector(f: AudioFeatures): number[] {
-  return [
-    f.danceability,
-    f.energy,
-    f.valence,
-    f.acousticness,
-    f.instrumentalness,
-    f.speechiness,
-    f.liveness,
-    Math.min(f.tempo / 200, 1),
-    (f.loudness + 60) / 60,
-  ];
+export const TEMPO_RANGE = { MIN: 60, MAX: 180 } as const;
+
+const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+
+/** 빠르기(BPM) 정규화: 60~180 BPM을 0~1로 매핑하고 범위 밖은 자른다 */
+export function normTempo(bpm: number): number {
+  return clamp01((bpm - TEMPO_RANGE.MIN) / (TEMPO_RANGE.MAX - TEMPO_RANGE.MIN));
 }
 
 /**
- * 소리 유사도 = 1 − d / 3. d는 9차원 벡터(각 0~1)의 유클리드 거리, 3 = √9 (가능한 최대 거리).
- * 코사인은 모든 값이 0 이상인 벡터에서 높게 몰리고 크기 차이(에너지 0.3 vs 0.9)를 덜 반영해서 바꿨다.
+ * 소리 비교용 5차원 벡터: [energy, valence, danceability, acousticness, normTempo(tempo)].
+ * instrumentalness·speechiness·liveness·loudness는 보컬 팝 간에 거의 같아 유사도를 부풀리므로 제외했다 (docs/sound.md).
  */
+export function featureVector(f: AudioFeatures): number[] {
+  return [
+    clamp01(f.energy),
+    clamp01(f.valence),
+    clamp01(f.danceability),
+    clamp01(f.acousticness),
+    normTempo(f.tempo),
+  ];
+}
+
 export function euclidean(a: number[], b: number[]): number {
   let sum = 0;
   for (let i = 0; i < a.length; i++) {
-    const x = Math.min(Math.max(a[i], 0), 1) - Math.min(Math.max(b[i], 0), 1);
+    const x = clamp01(a[i]) - clamp01(b[i]);
     sum += x * x;
   }
   return Math.sqrt(sum);
 }
 
-export function similarity(a: AudioFeatures, b: AudioFeatures): number {
+/** 정규화 5차원 거리: 유클리드 거리 ÷ √5 (0~1, 작을수록 비슷) */
+export function soundDistance(a: AudioFeatures, b: AudioFeatures): number {
   const va = featureVector(a);
-  return Math.max(0, 1 - euclidean(va, featureVector(b)) / Math.sqrt(va.length));
+  return euclidean(va, featureVector(b)) / Math.sqrt(va.length);
+}
+
+/** 소리 유사도 = 1 − 거리 (0~1, 클수록 비슷) */
+export function similarity(a: AudioFeatures, b: AudioFeatures): number {
+  return Math.max(0, 1 - soundDistance(a, b));
 }
 
 /** 근거 문구: 에너지·밝기·어쿠스틱·춤추기 좋음·템포 중 차이가 가장 작은 2개. 예: "에너지·밝기가 비슷함" */
@@ -222,7 +232,7 @@ export function sharedTraits(a: AudioFeatures, b: AudioFeatures): string[] {
     ["밝기", Math.abs(a.valence - b.valence)],
     ["어쿠스틱", Math.abs(a.acousticness - b.acousticness)],
     ["춤추기 좋음", Math.abs(a.danceability - b.danceability)],
-    ["템포", Math.abs(Math.min(a.tempo / 200, 1) - Math.min(b.tempo / 200, 1))],
+    ["템포", Math.abs(normTempo(a.tempo) - normTempo(b.tempo))],
   ];
   const two = dims.sort((x, y) => x[1] - y[1]).slice(0, 2).map((d) => d[0]);
   const last = two[two.length - 1];
