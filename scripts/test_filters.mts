@@ -25,15 +25,22 @@ import { MbError } from "../src/lib/mb/client.ts";
 import { ProxyError } from "../src/lib/proxy.ts";
 import {
   buildCreditGraph,
+  buildProfileHeadline,
+  computeNetworkMetrics,
   computeTopLists,
   emptyProfileState,
+  mergeNoteItemsIntoProfile,
   mergeProfileStates,
+  profileSongsToNoteItems,
   recordKeepSong,
   recordPlaySong,
   recordSkipSong,
   recordStartSession,
+  recordUnkeepSong,
   type ProfileSongInput,
 } from "../src/lib/profile/aggregate.ts";
+import { isGeniusDefaultImage } from "../proxy/lib/genius.ts";
+import type { NoteItem } from "../src/lib/note.ts";
 
 let failed = 0;
 let passed = 0;
@@ -372,6 +379,128 @@ check(
   check("firestore.rules: users/{uid} 본인만 허용", /match\s+\/users\/\{uid\}[\s\S]*request\.auth\.uid\s*==\s*uid/.test(rules), true);
   check("firestore.rules: 하위 컬렉션 재귀 와일드카드 포함", /match\s+\/\{document=\*\*\}/.test(rules), true);
   check("firestore.rules: 기본 전체 거부 포함", /allow\s+read,\s*write:\s*if\s*false/.test(rules), true);
+}
+
+// ── [profile2] 노트 병합 중복 방지, 노트 지우기 keptSongs 감소, 다리 역할·묶음 수, Top 5 기준 ──
+{
+  const legacyNote: NoteItem[] = [
+    {
+      id: "n-1",
+      title: "밤편지",
+      artist: "아이유",
+      cover: "https://example.com/c1.jpg",
+      people: [
+        { id: "kenzie", name: "KENZIE", role: "작곡" },
+        { id: "jehwi", name: "제휘", role: "작곡" },
+      ],
+      addedAt: 1000,
+    },
+    {
+      id: "n-2",
+      title: "Supernova",
+      artist: "aespa",
+      cover: "https://example.com/c2.jpg",
+      people: [{ id: "kenzie", name: "KENZIE", role: "작사" }],
+      addedAt: 2000,
+    },
+    {
+      id: "n-3",
+      title: "Red Flavor",
+      artist: "Red Velvet",
+      cover: "https://example.com/c3.jpg",
+      people: [{ id: "kenzie", name: "KENZIE", role: "작곡" }],
+      addedAt: 3000,
+    },
+    {
+      id: "n-4",
+      title: "허송세월말어라",
+      artist: "OBSG",
+      people: [{ id: "obsg-m", name: "이희수", role: "작곡" }],
+      addedAt: 4000,
+    },
+  ];
+
+  const base = emptyProfileState("u_test", 500);
+  const firstMerge = mergeNoteItemsIntoProfile(base, legacyNote, { now: 5000 });
+  check("노트 1회 합치기: 4곡 합쳐짐", firstMerge.mergedCount, 4);
+  check("노트 1회 합치기: skippedDuplicate=false", firstMerge.skippedDuplicate, false);
+  check("노트 1회 합치기: KENZIE keptSongs=3(in-degree)", firstMerge.state.people["kenzie"]?.keptSongs, 3);
+  check("노트 1회 합치기: 제휘 keptSongs=1", firstMerge.state.people["jehwi"]?.keptSongs, 1);
+  check("노트 목록 변환: 최근 추가 순 4곡", profileSongsToNoteItems(firstMerge.state).map((x) => x.id), [
+    "n-4",
+    "n-3",
+    "n-2",
+    "n-1",
+  ]);
+
+  const secondMerge = mergeNoteItemsIntoProfile(firstMerge.state, legacyNote, { now: 6000 });
+  check("노트 중복 합치기 방지: skippedDuplicate=true", secondMerge.skippedDuplicate, true);
+  check("노트 중복 합치기 방지: KENZIE keptSongs 그대로 3", secondMerge.state.people["kenzie"]?.keptSongs, 3);
+
+  // 한 문장 요약 확인 (상위 2명: KENZIE 3곡, 제휘 1곡 또는 이희수 1곡)
+  check(
+    "맨 위 한 문장 요약: KENZIE 포함",
+    buildProfileHeadline(firstMerge.state)?.startsWith("당신이 담은 곡은 KENZIE와 "),
+    true,
+  );
+
+  // 연결 지도 기본 필터(keptSongs >= 2) vs 모두 보기(>= 1)
+  const defaultGraph = buildCreditGraph(firstMerge.state, 30, 2);
+  const allGraph = buildCreditGraph(firstMerge.state, 30, 1);
+  check(
+    "연결 지도 기본(keptSongs>=2): 사람 노드는 KENZIE 1명만",
+    defaultGraph.nodes.filter((n) => n.kind === "person").map((n) => n.id),
+    ["p:kenzie"],
+  );
+  check(
+    "연결 지도 모두 보기(keptSongs>=1): 1곡 참여 인물 포함",
+    allGraph.nodes.filter((n) => n.kind === "person").length > 1,
+    true,
+  );
+
+  // 네트워크로 보면: 다리 역할(서로 다른 가수 3명의 곡을 잇는 KENZIE) + 묶음 수(KENZIE로 연결된 3곡 덩어리 + 독립된 OBSG 1곡 = 2묶음)
+  const net = computeNetworkMetrics(firstMerge.state, 5);
+  check(
+    "다리 역할: 3명 가수를 잇는 KENZIE만 포함(1명 가수만 맡은 제휘·이희수 제외)",
+    net.bridges.map((b) => `${b.id}:${b.singerCount}`),
+    ["kenzie:3"],
+  );
+  check("묶음 수: 연결된 덩어리 2개", net.componentCount, 2);
+
+  // 노트에서 곡 지우기(unkeep): kept=false 및 연결 인물 keptSongs 감소
+  const afterUnkeep = recordUnkeepSong(firstMerge.state, "n-1", 7000);
+  check("노트 지우기: n-1 kept=false", afterUnkeep.songs["n-1"]?.kept, false);
+  check("노트 지우기: 전체 담은 곡 3곡으로 감소", afterUnkeep.totals.kept, 3);
+  check("노트 지우기: KENZIE keptSongs 3→2 감소", afterUnkeep.people["kenzie"]?.keptSongs, 2);
+  check("노트 지우기: 제휘 keptSongs 1→0 감소", afterUnkeep.people["jehwi"]?.keptSongs, 0);
+
+  // force 재계산 시 명시적으로 지운 곡(n-1)은 되살리지 않음
+  const afterForce = mergeNoteItemsIntoProfile(afterUnkeep, legacyNote, { force: true, now: 8000 });
+  check("프로필 다시 계산(force): 지운 곡(n-1)은 복구되지 않음", afterForce.state.songs["n-1"]?.kept, false);
+
+  // Top 5 기준: 탐색만 한 곡(kept=false)은 재생 시간이 길어도 제외, 담은 곡은 재생 시간 → 다시 듣기 순
+  let s = afterUnkeep;
+  // 탐색만 한 곡에 99초 재생 기록
+  s = recordPlaySong(
+    s,
+    { id: "explored-only", title: "스쳐간 곡", artist: "가수Z", makers: [], singers: [{ id: "sz", name: "가수Z" }] },
+    { playMs: 99_000, countPlay: true, at: 8100 },
+  );
+  // 담은 곡 n-2(15초, 1회 재생=replays 0), n-3(15초, 3회 재생=replays 2), n-4(30초, 1회 재생)
+  s = recordPlaySong(s, { id: "n-2", title: "Supernova", artist: "aespa", makers: [], singers: [] }, { playMs: 15_000, countPlay: true, at: 8200 });
+  s = recordPlaySong(s, { id: "n-3", title: "Red Flavor", artist: "Red Velvet", makers: [], singers: [] }, { playMs: 5_000, countPlay: true, at: 8300 });
+  s = recordPlaySong(s, { id: "n-3", title: "Red Flavor", artist: "Red Velvet", makers: [], singers: [] }, { playMs: 5_000, countPlay: true, at: 8400 });
+  s = recordPlaySong(s, { id: "n-3", title: "Red Flavor", artist: "Red Velvet", makers: [], singers: [] }, { playMs: 5_000, countPlay: true, at: 8500 });
+  s = recordPlaySong(s, { id: "n-4", title: "허송세월말어라", artist: "OBSG", makers: [], singers: [] }, { playMs: 30_000, countPlay: true, at: 8600 });
+
+  const top5 = computeTopLists(s, 5);
+  check("Top 5 곡: 탐색만 한 곡(explored-only, 지운 n-1) 완전 제외", top5.songs.some((x) => x.id === "explored-only" || x.id === "n-1"), false);
+  check("Top 5 곡 정렬: 재생 시간(30s) → 동률 시 다시 듣기(replays 2 > 0)", top5.songs.map((x) => x.id), ["n-4", "n-3", "n-2"]);
+
+  // Genius 기본 아바타 판별 규칙 검증
+  check("Genius 기본 아바타 감지: default_cover_image.png", isGeniusDefaultImage("https://assets.genius.com/images/default_cover_image.png?1700"), true);
+  check("Genius 기본 아바타 감지: default_avatar_300.png", isGeniusDefaultImage("https://assets.genius.com/images/default_avatar_300.png"), true);
+  check("Genius 실사진 통과: images.genius.com", isGeniusDefaultImage("https://images.genius.com/abcd1234.1000x1000x1.jpg"), false);
 }
 
 console.log(`${passed} passed, ${failed} failed`);
