@@ -445,23 +445,86 @@ export function subscribeAudioPlay(fn: AudioPlayListener): () => void {
   };
 }
 
-let segKey: string | null = null;
-let segStartMediaS = 0;
-let segStartWallMs = 0;
-let segCountedPlay = false;
+/**
+ * 미리듣기 실제 재생 구간 추적기 (단위 테스트 가능하도록 분리):
+ * - 버퍼링 후 playing 이벤트가 다시 발생해도 이전 구간을 덮어쓰지 않고 먼저 누적(checkpoint)한다
+ * - timeupdate로 마지막 미디어 위치를 기록해 ended·src 교체 시 currentTime이 0으로 튀어도 전체 길이를 보존한다
+ * - 일시정지(pause), 카드 넘김(stop/playNow), 탭 숨김(checkpoint), 끝까지 재생(ended) 모두 누락 없이 반영한다
+ */
+export class AudioSegmentTracker {
+  private segKey: string | null = null;
+  private segStartMediaS = 0;
+  private segLastMediaS = 0;
+  private segStartWallMs = 0;
+  private segCountedPlay = false;
 
-function flushAudioSegment() {
-  if (!segKey) return;
-  const key = segKey;
-  const mediaMs = audio ? Math.round((audio.currentTime - segStartMediaS) * 1000) : 0;
-  const wallMs = Math.round(performance.now() - segStartWallMs);
-  const playedMs = Math.max(0, Math.min(35_000, mediaMs > 0 ? mediaMs : Math.min(wallMs, 30_000)));
-  const isFirst = !segCountedPlay;
-  segCountedPlay = true;
-  segKey = null;
-  if (playedMs >= 200 || isFirst) {
-    playListeners.forEach((fn) => fn(key, playedMs, isFirst));
+  constructor(private onSegment: AudioPlayListener) {}
+
+  startOrResume(key: string, mediaS: number, wallMs: number): void {
+    // 이미 재생 중이던 구간이 있으면(중간 버퍼링 후 playing 재발생 등) 먼저 누적해 앞 구간이 증발하지 않게 한다
+    if (this.segKey) {
+      if (this.segKey === key) {
+        this.checkpoint(mediaS, wallMs);
+        return;
+      }
+      this.flush(mediaS, wallMs);
+      this.segCountedPlay = false;
+    }
+    const safeMedia = Number.isFinite(mediaS) && mediaS >= 0 ? mediaS : 0;
+    this.segKey = key;
+    this.segStartMediaS = safeMedia;
+    this.segLastMediaS = safeMedia;
+    this.segStartWallMs = wallMs;
   }
+
+  updateTime(key: string, mediaS: number): void {
+    if (this.segKey === key && Number.isFinite(mediaS) && mediaS > this.segLastMediaS) {
+      this.segLastMediaS = mediaS;
+    }
+  }
+
+  /** 재생을 멈추지 않고 지금까지 들은 시간만 중간 정산 (탭 숨김·백그라운드 전환용) */
+  checkpoint(mediaS: number, wallMs: number): number {
+    if (!this.segKey) return 0;
+    const key = this.segKey;
+    const curS = Number.isFinite(mediaS) && mediaS >= 0 ? mediaS : 0;
+    const endS = Math.max(curS, this.segLastMediaS);
+    const mediaMs = Math.round((endS - this.segStartMediaS) * 1000);
+    const wallElapsed = Math.max(0, Math.round(wallMs - this.segStartWallMs));
+    const playedMs = Math.max(0, Math.min(35_000, mediaMs > 0 ? mediaMs : Math.min(wallElapsed, 30_000)));
+    const isFirst = !this.segCountedPlay;
+
+    this.segStartMediaS = endS;
+    this.segLastMediaS = endS;
+    this.segStartWallMs = wallMs;
+
+    if (playedMs >= 200 || isFirst) {
+      this.segCountedPlay = true;
+      this.onSegment(key, playedMs, isFirst);
+      return playedMs;
+    }
+    return 0;
+  }
+
+  /** 일시정지·카드 넘김·재생 완료 시 구간 종료 정산 */
+  flush(mediaS: number, wallMs: number): number {
+    const out = this.checkpoint(mediaS, wallMs);
+    this.segKey = null;
+    return out;
+  }
+
+  resetPlayCount(): void {
+    this.segCountedPlay = false;
+  }
+}
+
+const segTracker = new AudioSegmentTracker((key, playedMs, isFirst) => {
+  playListeners.forEach((fn) => fn(key, playedMs, isFirst));
+});
+
+function flushAudioSegment(overrideMediaS?: number) {
+  const mediaS = overrideMediaS ?? audio?.currentTime ?? 0;
+  segTracker.flush(mediaS, performance.now());
 }
 
 function emit(next: PlayerState) {
@@ -473,9 +536,13 @@ function getAudio(): HTMLAudioElement {
   if (!audio) {
     audio = new Audio();
     audio.preload = "none";
+    audio.addEventListener("timeupdate", () => {
+      if (state.key && audio) segTracker.updateTime(state.key, audio.currentTime);
+    });
     audio.addEventListener("ended", () => {
-      flushAudioSegment();
-      segCountedPlay = false; // 끝까지 듣고 다시 재생하면 새 재생 횟수로 센다
+      const endS = audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (audio?.currentTime ?? 0);
+      flushAudioSegment(endS);
+      segTracker.resetPlayCount(); // 끝까지 듣고 다시 재생하면 새 재생 횟수로 센다
       if (state.key) emit({ key: state.key, status: "paused" });
     });
     audio.addEventListener("pause", () => {
@@ -484,9 +551,7 @@ function getAudio(): HTMLAudioElement {
     });
     audio.addEventListener("playing", () => {
       if (state.key) {
-        segKey = state.key;
-        segStartMediaS = audio?.currentTime ?? 0;
-        segStartWallMs = performance.now();
+        segTracker.startOrResume(state.key, audio?.currentTime ?? 0, performance.now());
         emit({ key: state.key, status: "playing" });
       }
     });
@@ -516,7 +581,7 @@ export const player = {
     const my = ++seq;
     const a = getAudio();
     flushAudioSegment();
-    segCountedPlay = false;
+    segTracker.resetPlayCount();
     a.pause(); // 이전 곡은 받는 동안에도 즉시 멈춘다
     emit({ key, status: "loading" });
     let p: PreviewResult | null = null;
@@ -548,7 +613,7 @@ export const player = {
     const my = ++seq;
     const a = getAudio();
     flushAudioSegment();
-    segCountedPlay = false;
+    segTracker.resetPlayCount();
     a.pause();
     emit({ key, status: "loading" });
     a.src = p.url;
@@ -559,7 +624,7 @@ export const player = {
   markNone(key: string) {
     seq++;
     flushAudioSegment();
-    segCountedPlay = false;
+    segTracker.resetPlayCount();
     audio?.pause();
     emit({ key, status: "idle" });
   },
@@ -575,8 +640,12 @@ export const player = {
   stop() {
     seq++;
     flushAudioSegment();
-    segCountedPlay = false;
+    segTracker.resetPlayCount();
     audio?.pause();
     emit({ key: null, status: "idle" });
+  },
+  /** 탭 숨김·화면 이탈 직전 현재 재생 중인 구간만 중간 정산 */
+  checkpoint() {
+    segTracker.checkpoint(audio?.currentTime ?? 0, performance.now());
   },
 };
