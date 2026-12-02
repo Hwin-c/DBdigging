@@ -1,6 +1,7 @@
 "use client";
 import clsx from "clsx";
 import { Bookmark, Heart, Loader2, X } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Deck, SOUND_MODES, modeToast, type DeckCard, type DeckNotice, type DeckSnapshot } from "@/lib/deck";
@@ -409,27 +410,24 @@ export function SwipeApp() {
   return (
     <div className="min-h-screen bg-white text-black">
       <header className="mx-auto flex h-14 w-full max-w-[960px] items-center justify-between px-4">
-        <button
-          type="button"
+        <Link
+          href="/"
           onClick={() => {
             player.stop();
-            router.push("/");
+            if (!dig) window.scrollTo({ top: 0, behavior: "smooth" });
           }}
           className="text-[17px] font-bold tracking-[-0.03em]"
         >
           디비디깅
-        </button>
+        </Link>
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              player.stop();
-              router.push("/me?tab=note");
-            }}
+          <Link
+            href="/me?tab=note"
+            onClick={() => player.stop()}
             className="flex min-h-[44px] items-center rounded-full px-3 text-[14px] text-[#6E6E73] hover:text-black"
           >
             디깅 노트 {activeNote.length > 0 && <span className="ml-1 text-black">{activeNote.length}</span>}
-          </button>
+          </Link>
           <AuthMenu currentPath="/" />
         </div>
       </header>

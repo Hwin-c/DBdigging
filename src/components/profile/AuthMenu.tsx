@@ -1,5 +1,5 @@
 "use client";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { signInWithGoogle, signOutUser, subscribeProfile, type ProfileSnapshot } from "@/lib/profile";
 import { player } from "@/lib/preview";
@@ -24,7 +24,6 @@ export function useProfileSnapshot(): ProfileSnapshot {
 }
 
 export function AuthMenu({ currentPath = "/" }: { currentPath?: "/" | "/me" }) {
-  const router = useRouter();
   const { authReady, user } = useProfileSnapshot();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -54,7 +53,16 @@ export function AuthMenu({ currentPath = "/" }: { currentPath?: "/" | "/me" }) {
   }, [open]);
 
   if (!authReady) {
-    return <span className="inline-block h-9 w-20" aria-hidden />;
+    return (
+      <Link
+        href="/me"
+        aria-label="내 음악 프로필"
+        onClick={() => {
+          if (currentPath !== "/me") player.stop();
+        }}
+        className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E5E5E5] bg-[#EDEDED] hover:border-black"
+      />
+    );
   }
 
   if (!user) {
@@ -114,20 +122,17 @@ export function AuthMenu({ currentPath = "/" }: { currentPath?: "/" | "/me" }) {
           {user.name && (
             <p className="truncate border-b border-[#EFEFEF] px-3.5 py-2 text-[12px] text-[#6E6E73]">{user.name}</p>
           )}
-          <button
-            type="button"
+          <Link
+            href="/me"
             role="menuitem"
             onClick={() => {
               setOpen(false);
-              if (currentPath !== "/me") {
-                player.stop();
-                router.push("/me");
-              }
+              if (currentPath !== "/me") player.stop();
             }}
             className="block w-full px-3.5 py-2 text-left text-[13px] font-medium text-black hover:bg-[#F5F5F6]"
           >
             내 음악 프로필
-          </button>
+          </Link>
           <button
             type="button"
             role="menuitem"

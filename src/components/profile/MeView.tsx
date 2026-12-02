@@ -1,6 +1,7 @@
 "use client";
 import clsx from "clsx";
 import { ChevronDown, Loader2, RefreshCw, X } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SourceFooter } from "@/components/dig/SourceFooter";
@@ -245,13 +246,9 @@ export function MeView() {
   return (
     <div className="min-h-screen bg-white text-black">
       <header className="mx-auto flex h-14 w-full max-w-[760px] items-center justify-between px-4">
-        <button
-          type="button"
-          onClick={() => router.push("/")}
-          className="text-[17px] font-bold tracking-[-0.03em]"
-        >
+        <Link href="/" className="text-[17px] font-bold tracking-[-0.03em]">
           디비디깅
-        </button>
+        </Link>
         <div className="flex items-center gap-2">
           <button
             type="button"
