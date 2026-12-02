@@ -18,18 +18,23 @@ import {
 } from "firebase/firestore";
 import type { PathStep } from "../deck";
 import { getFirebaseAuth, getFirebaseDb } from "../firebase";
+import { loadNote } from "../note";
 import {
+  LEGACY_NOTE_MERGE_ID,
   emptyProfileState,
   makeMergeId,
+  mergeNoteItemsIntoProfile,
   mergeProfileStates,
   recomputeDerived,
   recordKeepSong,
   recordPersonAction,
+  recordPersonImage,
   recordPlaySong,
   recordSessionPath,
   recordSkipSong,
   recordSongEnrich,
   recordStartSession,
+  recordUnkeepSong,
   safeDocId,
 } from "./aggregate";
 import type {
@@ -45,9 +50,11 @@ const ANON_STORAGE_KEY = "dig:profile:anon:v1";
 const USER_CACHE_PREFIX = "dig:profile:user:v1:";
 const USER_UNSYNCED_PREFIX = "dig:profile:unsynced:v1:";
 const MERGED_KEY_PREFIX = "dig:profile:merged:";
+const NOTE_MERGED_PREFIX = "dig:note:merged:";
 /** 묶어 쓰기 간격 (30초) */
 export const FLUSH_INTERVAL_MS = 30_000;
-const MAX_BATCH_OPS = 400;
+/** Firestore writeBatch 한도(500건) 이내로 여유 있게 분할 */
+export const MAX_BATCH_OPS = 490;
 
 export interface AuthUser {
   uid: string;
@@ -80,6 +87,9 @@ interface PersonDelta {
   dFocusMs: number;
   dDigs: number;
   lastAt: number;
+  geniusId?: number;
+  hasImageUpdate?: boolean;
+  image?: string | null;
 }
 
 interface PendingBatch {
@@ -270,7 +280,19 @@ function recordStateDiff(before: ProfileState, after: ProfileState, touchedSongI
     const dFocusMs = (nextP.focusMs ?? 0) - (prevP?.focusMs ?? 0);
     const dDigs = nextP.digs - (prevP?.digs ?? 0);
     const newRoles = nextP.roles.filter((r) => !(prevP?.roles ?? []).includes(r));
-    if (!prevP || dKeptSongs !== 0 || dPlayMs !== 0 || dFocus !== 0 || dFocusMs !== 0 || dDigs !== 0 || newRoles.length > 0) {
+    const imgChanged = nextP.image !== prevP?.image && nextP.image !== undefined;
+    const gidChanged = nextP.geniusId !== prevP?.geniusId && !!nextP.geniusId;
+    if (
+      !prevP ||
+      dKeptSongs !== 0 ||
+      dPlayMs !== 0 ||
+      dFocus !== 0 ||
+      dFocusMs !== 0 ||
+      dDigs !== 0 ||
+      newRoles.length > 0 ||
+      imgChanged ||
+      gidChanged
+    ) {
       const cur = pending.people.get(pid);
       const roles = cur?.roles ?? new Set<string>();
       nextP.roles.forEach((r) => roles.add(r));
@@ -284,6 +306,9 @@ function recordStateDiff(before: ProfileState, after: ProfileState, touchedSongI
         dFocusMs: (cur?.dFocusMs ?? 0) + dFocusMs,
         dDigs: (cur?.dDigs ?? 0) + dDigs,
         lastAt: Math.max(cur?.lastAt ?? 0, nextP.lastAt),
+        geniusId: nextP.geniusId ?? cur?.geniusId,
+        hasImageUpdate: cur?.hasImageUpdate || imgChanged,
+        image: imgChanged ? nextP.image : cur?.image,
       });
     }
   }
@@ -296,7 +321,7 @@ function recordStateDiff(before: ProfileState, after: ProfileState, touchedSongI
 
 function applyMutation(
   mutator: (prev: ProfileState) => ProfileState,
-  opts: { songId?: string; sessionId?: string | null } = {},
+  opts: { songId?: string; sessionId?: string | null; flushSoon?: boolean } = {},
 ) {
   initProfileClient();
   const before = state;
@@ -306,13 +331,14 @@ function applyMutation(
   if (currentUser) {
     saveUserCache(currentUser.uid, after, true);
     recordStateDiff(before, after, opts.songId, opts.sessionId);
+    if (opts.flushSoon) void flushProfileBatch();
   } else {
     saveAnonState(after);
   }
   emit();
 }
 
-/** 대기 중인 쓰기를 즉시 Firestore writeBatch + increment로 반영 */
+/** 대기 중인 쓰기를 즉시 Firestore writeBatch + increment로 반영 (500건 단위 이내 분할) */
 export async function flushProfileBatch(): Promise<void> {
   if (flushTimer) {
     clearTimeout(flushTimer);
@@ -361,6 +387,7 @@ export async function flushProfileBatch(): Promise<void> {
               title: sd.doc.title,
               artist: sd.doc.artist,
               cover: sd.doc.cover,
+              ...(sd.doc.releaseGroupId ? { releaseGroupId: sd.doc.releaseGroupId } : {}),
               isrc: sd.doc.isrc,
               makers: sd.doc.makers,
               singers: sd.doc.singers ?? [],
@@ -379,17 +406,20 @@ export async function flushProfileBatch(): Promise<void> {
       for (const [pid, pd] of snapPending.people) {
         ops.push((b) => {
           const pRef = doc(db, "users", user.uid, "people", pid);
+          const roleArr = [...pd.roles];
           b.set(
             pRef,
             {
               name: pd.name,
-              roles: arrayUnion(...pd.roles),
+              ...(roleArr.length > 0 ? { roles: arrayUnion(...roleArr) } : {}),
               keptSongs: increment(pd.dKeptSongs),
               playMs: increment(pd.dPlayMs),
               focus: increment(pd.dFocus),
               focusMs: increment(pd.dFocusMs),
               digs: increment(pd.dDigs),
               lastAt: pd.lastAt,
+              ...(pd.geniusId ? { geniusId: pd.geniusId } : {}),
+              ...(pd.hasImageUpdate ? { image: pd.image ?? null } : {}),
             },
             { merge: true },
           );
@@ -426,7 +456,6 @@ export async function flushProfileBatch(): Promise<void> {
     } catch (e) {
       console.warn("[profile] batch flush failed, will retry", e);
       saveUserCache(user.uid, state, true);
-      // 실패 시 다음 주기에 다시 시도할 수 있도록 되돌림
       pending.userTouch = pending.userTouch || snapPending.userTouch;
       pending.isNewUserDoc = pending.isNewUserDoc || snapPending.isNewUserDoc;
       pending.dSongsSeen += snapPending.dSongsSeen;
@@ -456,6 +485,9 @@ export async function flushProfileBatch(): Promise<void> {
           dFocusMs: (cur?.dFocusMs ?? 0) + pd.dFocusMs,
           dDigs: (cur?.dDigs ?? 0) + pd.dDigs,
           lastAt: Math.max(cur?.lastAt ?? 0, pd.lastAt),
+          geniusId: cur?.geniusId ?? pd.geniusId,
+          hasImageUpdate: cur?.hasImageUpdate || pd.hasImageUpdate,
+          image: cur?.hasImageUpdate ? cur.image : pd.image,
         });
       }
       snapPending.sessions.forEach((s) => pending.sessions.add(s));
@@ -488,6 +520,7 @@ async function loadRemoteProfile(uid: string): Promise<{ remote: ProfileState; e
       title: v.title ?? "",
       artist: v.artist ?? "",
       cover: v.cover ?? null,
+      releaseGroupId: v.releaseGroupId ?? null,
       isrc: v.isrc ?? null,
       makers: Array.isArray(v.makers) ? v.makers : [],
       singers: Array.isArray(v.singers) ? v.singers : [],
@@ -513,6 +546,8 @@ async function loadRemoteProfile(uid: string): Promise<{ remote: ProfileState; e
       focusMs: Number(v.focusMs ?? 0),
       digs: Number(v.digs ?? 0),
       lastAt: Number(v.lastAt ?? 0),
+      ...(typeof v.geniusId === "number" ? { geniusId: v.geniusId } : {}),
+      ...(v.image === null || typeof v.image === "string" ? { image: v.image } : {}),
     };
   });
 
@@ -548,7 +583,7 @@ async function loadRemoteProfile(uid: string): Promise<{ remote: ProfileState; e
   };
 }
 
-/** 합쳐진 전체 상태를 1회 Firestore에 일괄 기록 (로그인 직후 로컬 데이터 병합 시) */
+/** 합쳐진 전체 상태를 Firestore에 500건 이내 배치 단위로 일괄 기록 */
 async function writeMergedStateToFirestore(user: AuthUser, merged: ProfileState): Promise<void> {
   const db = getFirebaseDb();
   if (!db) return;
@@ -577,6 +612,7 @@ async function writeMergedStateToFirestore(user: AuthUser, merged: ProfileState)
         title: s.title,
         artist: s.artist,
         cover: s.cover,
+        ...(s.releaseGroupId ? { releaseGroupId: s.releaseGroupId } : {}),
         isrc: s.isrc,
         makers: s.makers,
         singers: s.singers ?? [],
@@ -601,6 +637,8 @@ async function writeMergedStateToFirestore(user: AuthUser, merged: ProfileState)
         focusMs: p.focusMs ?? 0,
         digs: p.digs,
         lastAt: p.lastAt,
+        ...(p.geniusId ? { geniusId: p.geniusId } : {}),
+        ...(p.image !== undefined ? { image: p.image } : {}),
       });
     });
   }
@@ -639,59 +677,81 @@ async function handleUserSignedIn(fbUser: User) {
   emit();
 
   const anon = loadAnonState();
+  const legacyNote = loadNote();
   const cachedUser = loadUserCache(user.uid);
   const hadUnsynced =
     typeof window !== "undefined" && localStorage.getItem(`${USER_UNSYNCED_PREFIX}${user.uid}`) === "1";
 
   try {
     const localMergedFlag = typeof window !== "undefined" ? localStorage.getItem(`${MERGED_KEY_PREFIX}${user.uid}`) : null;
+    const noteMergedFlag = typeof window !== "undefined" ? localStorage.getItem(`${NOTE_MERGED_PREFIX}${user.uid}`) : null;
     const { remote, exists } = await loadRemoteProfile(user.uid);
     if (currentUser?.uid !== user.uid) return;
 
-    let base = remote;
+    let working = remote;
+    let dirtyWrite = false;
+
     if (cachedUser && hadUnsynced) {
-      base = mergeProfileStates(base, { ...cachedUser, mergeId: `unsynced_${Date.now()}` }).state;
+      working = mergeProfileStates(working, { ...cachedUser, mergeId: `unsynced_${Date.now()}` }).state;
+      dirtyWrite = true;
     }
 
-    const alreadyMergedLocal = !!anon.mergeId && localMergedFlag === anon.mergeId;
+    // 1) 비로그인 중 모은 프로필 이벤트 1회 병합
+    const alreadyMergedAnon = !!anon.mergeId && localMergedFlag === anon.mergeId;
     const hadAnon =
       Object.keys(anon.songs).length > 0 ||
       Object.keys(anon.people).length > 0 ||
       Object.keys(anon.sessions).length > 0;
 
-    if (!alreadyMergedLocal && hadAnon) {
-      const { state: merged, skippedDuplicate } = mergeProfileStates(base, anon);
-      state = merged;
-      if (!skippedDuplicate || hadUnsynced) {
-        await writeMergedStateToFirestore(user, merged);
-      }
-      if (typeof window !== "undefined") {
-        try {
-          localStorage.setItem(`${MERGED_KEY_PREFIX}${user.uid}`, anon.mergeId);
-        } catch {
-          /* 무시 */
-        }
-        clearAnonState();
-      }
-      saveUserCache(user.uid, state, false);
-    } else {
-      state = base;
-      if (hadUnsynced) {
-        await writeMergedStateToFirestore(user, state);
-      } else if (!exists) {
-        pending.isNewUserDoc = true;
-        pending.userTouch = true;
-        scheduleFlush();
-      }
-      if (alreadyMergedLocal) clearAnonState();
-      saveUserCache(user.uid, state, false);
+    if (!alreadyMergedAnon && hadAnon) {
+      const { state: afterAnon, skippedDuplicate } = mergeProfileStates(working, anon);
+      working = afterAnon;
+      if (!skippedDuplicate) dirtyWrite = true;
     }
+
+    // 2) 기존 브라우저 디깅 노트(dig:note) 전체를 계정 songs(kept=true)로 1회 합치기
+    const alreadyMergedNote = noteMergedFlag === "1" || (working.mergedIds ?? []).includes(LEGACY_NOTE_MERGE_ID);
+    if (!alreadyMergedNote && legacyNote.length > 0) {
+      const { state: afterNote, skippedDuplicate } = mergeNoteItemsIntoProfile(working, legacyNote, {
+        mergeKey: LEGACY_NOTE_MERGE_ID,
+      });
+      working = afterNote;
+      if (!skippedDuplicate) dirtyWrite = true;
+    }
+
+    state = recomputeDerived(working);
+
+    if (dirtyWrite) {
+      await writeMergedStateToFirestore(user, state);
+    } else if (!exists) {
+      pending.isNewUserDoc = true;
+      pending.userTouch = true;
+      scheduleFlush();
+    }
+
+    if (typeof window !== "undefined") {
+      try {
+        if (hadAnon) {
+          localStorage.setItem(`${MERGED_KEY_PREFIX}${user.uid}`, anon.mergeId);
+          clearAnonState();
+        }
+        if (legacyNote.length > 0) {
+          localStorage.setItem(`${NOTE_MERGED_PREFIX}${user.uid}`, "1");
+        }
+      } catch {
+        /* 무시 */
+      }
+    }
+    saveUserCache(user.uid, state, false);
   } catch (e) {
     console.warn("[profile] remote profile unavailable, using local cache until Firestore is accessible", e);
     if (currentUser?.uid === user.uid) {
-      const fallbackBase = cachedUser ?? emptyProfileState(`u_${user.uid}`);
-      const mergedFallback = mergeProfileStates(fallbackBase, anon).state;
-      state = mergedFallback;
+      let fallback = cachedUser ?? emptyProfileState(`u_${user.uid}`);
+      fallback = mergeProfileStates(fallback, anon).state;
+      if (legacyNote.length > 0) {
+        fallback = mergeNoteItemsIntoProfile(fallback, legacyNote, { mergeKey: LEGACY_NOTE_MERGE_ID }).state;
+      }
+      state = recomputeDerived(fallback);
       saveUserCache(user.uid, state, true);
     }
   } finally {
@@ -700,6 +760,39 @@ async function handleUserSignedIn(fbUser: User) {
       emit();
     }
   }
+}
+
+/** 본인 프로필 다시 계산: 로컬 노트 누락분 보충 + 모든 곡 기준 keptSongs(in-degree)·totals 재계산 후 저장 */
+export async function recalculateProfile(): Promise<{ kept: number; people: number }> {
+  const user = currentUser;
+  await flushProfileBatch();
+
+  let working = state;
+  const legacyNote = loadNote();
+  if (legacyNote.length > 0) {
+    working = mergeNoteItemsIntoProfile(working, legacyNote, {
+      mergeKey: LEGACY_NOTE_MERGE_ID,
+      force: true,
+    }).state;
+  } else {
+    working = recomputeDerived(working);
+  }
+
+  state = working;
+  if (user) {
+    saveUserCache(user.uid, state, true);
+    emit();
+    try {
+      await writeMergedStateToFirestore(user, state);
+      saveUserCache(user.uid, state, false);
+    } catch (e) {
+      console.warn("[profile] recalculate remote write failed, kept in local cache", e);
+    }
+  } else {
+    saveAnonState(state);
+  }
+  emit();
+  return { kept: state.totals.kept, people: Object.keys(state.people).length };
 }
 
 export function initProfileClient() {
@@ -852,6 +945,13 @@ export const profileTracker = {
     });
   },
 
+  unkeep(songId: string) {
+    applyMutation((s) => recordUnkeepSong(s, songId), {
+      songId,
+      flushSoon: true,
+    });
+  },
+
   skip(song: ProfileSongInput, path?: PathStep[]) {
     applyMutation((s) => recordSkipSong(s, song, { sessionId: currentSessionId, path }), {
       songId: song.id,
@@ -884,6 +984,10 @@ export const profileTracker = {
 
   dig(person: { id: string; name: string; roles?: string[] }) {
     applyMutation((s) => recordPersonAction(s, person, { addDigs: 1 }));
+  },
+
+  setPersonImage(personId: string, image: string | null) {
+    applyMutation((s) => recordPersonImage(s, personId, image));
   },
 
   updatePath(path: PathStep[]) {

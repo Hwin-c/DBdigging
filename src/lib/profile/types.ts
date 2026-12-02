@@ -5,6 +5,7 @@ export interface ProfileMaker {
   id: string;
   name: string;
   roles: string[];
+  geniusId?: number;
 }
 
 export interface ProfileSinger {
@@ -19,6 +20,7 @@ export interface ProfileSongInput {
   title: string;
   artist: string;
   cover?: string | null;
+  releaseGroupId?: string | null;
   isrc?: string | null;
   makers: ProfileMaker[];
   singers: ProfileSinger[];
@@ -38,7 +40,7 @@ export interface ProfileUserDoc {
   createdAt: number;
   lastSeenAt: number;
   totals: ProfileTotals;
-  /** 로그인 전 localStorage 데이터를 중복 합치지 않기 위한 식별자 목록 */
+  /** 중복 합치기 방지 식별자 목록 (익명 프로필·기존 디깅 노트 등) */
   mergedIds?: string[];
 }
 
@@ -48,6 +50,7 @@ export interface ProfileSongDoc {
   title: string;
   artist: string;
   cover: string | null;
+  releaseGroupId?: string | null;
   isrc: string | null;
   makers: ProfileMaker[];
   singers: ProfileSinger[];
@@ -73,6 +76,9 @@ export interface ProfilePersonDoc {
   focusMs: number;
   digs: number;
   lastAt: number;
+  geniusId?: number;
+  /** 조회한 인물 사진 주소 (null이면 사진 없음 확인 완료, undefined면 미조회) */
+  image?: string | null;
 }
 
 /** users/{uid}/sessions/{id} */

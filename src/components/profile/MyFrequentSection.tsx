@@ -60,6 +60,8 @@ export function MyFrequentSection({
               className="flex min-h-[40px] max-w-[230px] items-center gap-2 rounded-full border border-[#E5E5E5] bg-white py-1 pl-1.5 pr-3.5 text-[13px] text-black hover:border-black"
             >
               <Cover
+                releaseGroupId={s.releaseGroupId ?? undefined}
+                isrc={s.isrc ?? undefined}
                 fallback={s.cover ?? undefined}
                 preferDeezer
                 quiet

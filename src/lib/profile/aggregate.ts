@@ -1,4 +1,6 @@
-import type { PathStep } from "../deck";
+import { PERFORMER_ROLE, type PathStep } from "../deck";
+import { artistChips } from "../filters";
+import type { NoteItem } from "../note";
 import type {
   ProfileMaker,
   ProfilePersonDoc,
@@ -46,9 +48,15 @@ function mergeMakers(a: ProfileMaker[], b: ProfileMaker[]): ProfileMaker[] {
     const cur = map.get(id);
     if (cur) {
       const roles = [...new Set([...cur.roles, ...m.roles])];
-      map.set(id, { id, name: cur.name || m.name, roles });
+      const geniusId = cur.geniusId ?? m.geniusId;
+      map.set(id, { id, name: cur.name || m.name, roles, ...(geniusId ? { geniusId } : {}) });
     } else {
-      map.set(id, { id, name: m.name.trim(), roles: [...new Set(m.roles)] });
+      map.set(id, {
+        id,
+        name: m.name.trim(),
+        roles: [...new Set(m.roles)],
+        ...(m.geniusId ? { geniusId: m.geniusId } : {}),
+      });
     }
   }
   return [...map.values()];
@@ -67,6 +75,7 @@ function mergeSingers(a: ProfileSinger[], b: ProfileSinger[]): ProfileSinger[] {
 /**
  * 곡·세션 목록으로부터 사람별 in-degree(keptSongs)·재생 시간(playMs)·역할과 전체 totals를 정확히 다시 계산한다.
  * - 같은 곡에 한 사람이 작곡·작사·가수로 여러 번 나와도 keptSongs는 곡당 최대 1회만 센다 (중복 집계 방지)
+ * - 이미 저장된 인물 사진(image)·geniusId·집중/디깅 횟수는 보존한다
  */
 export function recomputeDerived(state: ProfileState): ProfileState {
   const nextPeople: Record<string, ProfilePersonDoc> = {};
@@ -91,12 +100,12 @@ export function recomputeDerived(state: ProfileState): ProfileState {
     if (song.kept) totalKept++;
     totalPlayMs += song.playMs;
 
-    // 한 곡 안에서 사람별 역할 합치기 (한 곡당 1번만 keptSongs·playMs 반영)
-    const participants = new Map<string, { name: string; roles: Set<string> }>();
+    const participants = new Map<string, { name: string; roles: Set<string>; geniusId?: number }>();
     for (const m of song.makers) {
       const id = safeDocId(m.id);
-      const cur = participants.get(id) ?? { name: m.name, roles: new Set<string>() };
+      const cur = participants.get(id) ?? { name: m.name, roles: new Set<string>(), geniusId: m.geniusId };
       for (const r of m.roles) cur.roles.add(r);
+      if (m.geniusId && !cur.geniusId) cur.geniusId = m.geniusId;
       participants.set(id, cur);
     }
     for (const sg of song.singers ?? []) {
@@ -120,6 +129,7 @@ export function recomputeDerived(state: ProfileState): ProfileState {
       };
       cur.name = cur.name || info.name;
       cur.roles = [...new Set([...cur.roles, ...info.roles])];
+      if (info.geniusId && !cur.geniusId) cur.geniusId = info.geniusId;
       if (song.kept) cur.keptSongs += 1;
       cur.playMs += song.playMs;
       cur.lastAt = Math.max(cur.lastAt, song.lastAt);
@@ -147,6 +157,7 @@ function upsertSongDoc(prev: ProfileSongDoc | undefined, input: ProfileSongInput
       title: input.title,
       artist: input.artist,
       cover: input.cover ?? null,
+      releaseGroupId: input.releaseGroupId ?? null,
       isrc: input.isrc ?? null,
       makers: mergeMakers([], input.makers),
       singers: mergeSingers([], input.singers),
@@ -163,6 +174,7 @@ function upsertSongDoc(prev: ProfileSongDoc | undefined, input: ProfileSongInput
     title: input.title || prev.title,
     artist: input.artist || prev.artist,
     cover: input.cover ?? prev.cover ?? null,
+    releaseGroupId: input.releaseGroupId ?? prev.releaseGroupId ?? null,
     isrc: input.isrc ?? prev.isrc ?? null,
     makers: mergeMakers(prev.makers, input.makers),
     singers: mergeSingers(prev.singers ?? [], input.singers),
@@ -239,6 +251,23 @@ export function recordKeepSong(
   return recomputeDerived({ ...state, lastSeenAt: Math.max(state.lastSeenAt, at), songs, sessions });
 }
 
+/** 디깅 노트에서 곡을 지웠을 때: kept=false로 바꾸고 연결된 사람들의 keptSongs(in-degree)를 줄인다 */
+export function recordUnkeepSong(state: ProfileState, rawSongId: string, at = Date.now()): ProfileState {
+  const songId = safeDocId(rawSongId);
+  const prev = state.songs[songId];
+  if (!prev || !prev.kept) return state;
+  const songs = {
+    ...state.songs,
+    [songId]: {
+      ...prev,
+      kept: false,
+      keptAt: null,
+      lastAt: Math.max(prev.lastAt, at),
+    },
+  };
+  return recomputeDerived({ ...state, lastSeenAt: Math.max(state.lastSeenAt, at), songs });
+}
+
 export function recordSkipSong(
   state: ProfileState,
   song: ProfileSongInput,
@@ -298,12 +327,13 @@ export function recordPlaySong(
 
 export function recordPersonAction(
   state: ProfileState,
-  person: { id: string; name: string; roles?: string[] },
+  person: { id: string; name: string; roles?: string[]; geniusId?: number },
   opts: { addFocus?: number; addFocusMs?: number; addDigs?: number; at?: number },
 ): ProfileState {
   const at = opts.at ?? Date.now();
   const pid = safeDocId(person.id);
   const prev = state.people[pid];
+  const geniusId = person.geniusId ?? prev?.geniusId;
   const people: Record<string, ProfilePersonDoc> = {
     ...state.people,
     [pid]: {
@@ -316,9 +346,24 @@ export function recordPersonAction(
       focusMs: (prev?.focusMs ?? 0) + Math.max(0, Math.round(opts.addFocusMs ?? 0)),
       digs: (prev?.digs ?? 0) + (opts.addDigs ?? 0),
       lastAt: Math.max(prev?.lastAt ?? 0, at),
+      ...(geniusId ? { geniusId } : {}),
+      ...(prev?.image !== undefined ? { image: prev.image } : {}),
     },
   };
   return { ...state, lastSeenAt: Math.max(state.lastSeenAt, at), people };
+}
+
+export function recordPersonImage(state: ProfileState, rawPersonId: string, image: string | null): ProfileState {
+  const pid = safeDocId(rawPersonId);
+  const prev = state.people[pid];
+  if (!prev || prev.image === image) return state;
+  return {
+    ...state,
+    people: {
+      ...state.people,
+      [pid]: { ...prev, image },
+    },
+  };
 }
 
 export function recordSessionPath(
@@ -342,10 +387,132 @@ export function recordSessionPath(
   };
 }
 
+const normLoose = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[\s\p{P}\p{S}]+/gu, "");
+
+/** NoteItem 하나를 ProfileSongInput으로 변환 */
+export function noteItemToSongInput(it: NoteItem): ProfileSongInput {
+  const makerMap = new Map<string, ProfileMaker>();
+  const singerMap = new Map<string, ProfileSinger>();
+  const makerByNorm = new Map<string, string>();
+
+  for (const p of it.people ?? []) {
+    const pid = safeDocId(p.id);
+    if (!pid || !p.name?.trim()) continue;
+    if (p.role === PERFORMER_ROLE || p.role === "가수") {
+      if (!singerMap.has(pid)) singerMap.set(pid, { id: pid, name: p.name.trim() });
+    } else {
+      const cur = makerMap.get(pid);
+      const role = p.role || "작곡";
+      if (cur) {
+        cur.roles = [...new Set([...cur.roles, role])];
+      } else {
+        makerMap.set(pid, { id: pid, name: p.name.trim(), roles: [role] });
+        const nk = normLoose(p.name);
+        if (nk) makerByNorm.set(nk, pid);
+      }
+    }
+  }
+
+  for (const chip of artistChips(it.artist)) {
+    const nk = normLoose(chip);
+    const existingSinger = [...singerMap.values()].find((s) => normLoose(s.name) === nk);
+    if (existingSinger) continue;
+    const sameMakerId = nk ? makerByNorm.get(nk) : undefined;
+    const sid = sameMakerId ?? safeDocId(`sg:${chip}`);
+    if (!singerMap.has(sid)) singerMap.set(sid, { id: sid, name: chip });
+  }
+
+  return {
+    id: safeDocId(it.id),
+    title: it.title,
+    artist: it.artist,
+    cover: it.cover ?? null,
+    releaseGroupId: it.releaseGroupId ?? null,
+    isrc: it.isrc ?? null,
+    makers: [...makerMap.values()],
+    singers: [...singerMap.values()],
+  };
+}
+
+export const LEGACY_NOTE_MERGE_ID = "legacy_note_v1";
+
+/**
+ * 기존 디깅 노트(localStorage dig:note) 전체를 계정 songs(kept=true)로 1회 합친다.
+ * - mergeKey가 이미 mergedIds에 있으면 중복 합치기를 건너뛴다 (force=true면 미반영 곡만 보충)
+ * - 노트에 저장된 만든 사람 정보로 people.keptSongs(in-degree)도 다시 계산한다
+ */
+export function mergeNoteItemsIntoProfile(
+  state: ProfileState,
+  noteItems: NoteItem[],
+  opts: { mergeKey?: string; force?: boolean; now?: number } = {},
+): { state: ProfileState; mergedCount: number; skippedDuplicate: boolean } {
+  const mergeKey = opts.mergeKey ?? LEGACY_NOTE_MERGE_ID;
+  const now = opts.now ?? Date.now();
+  const mergedIds = new Set(state.mergedIds ?? []);
+
+  if (!opts.force && mergeKey && mergedIds.has(mergeKey)) {
+    return { state, mergedCount: 0, skippedDuplicate: true };
+  }
+  if (!noteItems.length) {
+    return { state, mergedCount: 0, skippedDuplicate: false };
+  }
+
+  const songs: Record<string, ProfileSongDoc> = { ...state.songs };
+  let mergedCount = 0;
+
+  for (const it of noteItems) {
+    if (!it?.id || !it.title) continue;
+    const input = noteItemToSongInput(it);
+    const sid = input.id;
+    const prev = songs[sid];
+    const addedAt = typeof it.addedAt === "number" && it.addedAt > 0 ? it.addedAt : now;
+    // force 재계산일 때 이미 kept=false로 명시적으로 지운 곡(prev 존재 & !prev.kept)은 되살리지 않음
+    if (opts.force && prev && !prev.kept) continue;
+    if (!prev || !prev.kept) mergedCount++;
+    const base = upsertSongDoc(prev, input, addedAt);
+    songs[sid] = {
+      ...base,
+      kept: true,
+      keptAt: prev?.kept && prev.keptAt ? Math.min(prev.keptAt, addedAt) : addedAt,
+    };
+  }
+
+  if (mergeKey) mergedIds.add(mergeKey);
+
+  const next = recomputeDerived({
+    ...state,
+    lastSeenAt: Math.max(state.lastSeenAt, now),
+    songs,
+    mergedIds: [...mergedIds],
+  });
+
+  return { state: next, mergedCount, skippedDuplicate: false };
+}
+
+/** 로그인 상태에서 디깅 노트 목록을 프로필의 kept=true 곡들로부터 만든다 */
+export function profileSongsToNoteItems(state: ProfileState): NoteItem[] {
+  return Object.values(state.songs)
+    .filter((s) => s.kept)
+    .sort((a, b) => (b.keptAt ?? b.lastAt) - (a.keptAt ?? a.lastAt) || a.title.localeCompare(b.title))
+    .map((s) => ({
+      id: s.id,
+      title: s.title,
+      artist: s.artist,
+      releaseGroupId: s.releaseGroupId ?? undefined,
+      isrc: s.isrc ?? undefined,
+      cover: s.cover ?? undefined,
+      people: [
+        ...s.makers.map((m) => ({ id: m.id, name: m.name, role: m.roles[0] ?? "작곡" })),
+        ...(s.makers.length === 0
+          ? (s.singers ?? []).map((sg) => ({ id: sg.id, name: sg.name, role: PERFORMER_ROLE }))
+          : []),
+      ],
+      addedAt: s.keptAt ?? s.lastAt,
+    }));
+}
+
 /**
  * 로그인 전(localStorage) 상태와 로그인 후(Firestore) 상태를 합친다.
- * - mergeId가 이미 mergedIds에 있으면 중복 합치기를 건너뛴다
- * - 같은 곡이 양쪽에 있어도 kept·keptSongs(in-degree)·songsSeen은 중복으로 늘어나지 않는다
  */
 export function mergeProfileStates(
   remote: ProfileState,
@@ -377,6 +544,7 @@ export function mergeProfileStates(
         title: rs.title || ls.title,
         artist: rs.artist || ls.artist,
         cover: rs.cover ?? ls.cover ?? null,
+        releaseGroupId: rs.releaseGroupId ?? ls.releaseGroupId ?? null,
         isrc: rs.isrc ?? ls.isrc ?? null,
         makers: mergeMakers(rs.makers, ls.makers),
         singers: mergeSingers(rs.singers ?? [], ls.singers ?? []),
@@ -397,6 +565,8 @@ export function mergeProfileStates(
     if (!rp) {
       people[id] = { ...lp, id };
     } else {
+      const geniusId = rp.geniusId ?? lp.geniusId;
+      const image = rp.image !== undefined ? rp.image : lp.image;
       people[id] = {
         ...rp,
         name: rp.name || lp.name,
@@ -405,6 +575,8 @@ export function mergeProfileStates(
         focusMs: (rp.focusMs ?? 0) + (lp.focusMs ?? 0),
         digs: rp.digs + lp.digs,
         lastAt: Math.max(rp.lastAt, lp.lastAt),
+        ...(geniusId ? { geniusId } : {}),
+        ...(image !== undefined ? { image } : {}),
       };
     }
   }
@@ -444,7 +616,7 @@ export function mergeProfileStates(
   return { state: combined, skippedDuplicate: false };
 }
 
-/* ───────────── 프로필 화면(/me)·시작 화면 집계 보조 ───────────── */
+/* ───────────── 프로필 화면(/me)·시작 화면·네트워크 지표 집계 ───────────── */
 
 export interface RankedPerson {
   id: string;
@@ -453,6 +625,8 @@ export interface RankedPerson {
   keptSongs: number;
   playMs: number;
   digs: number;
+  image?: string | null;
+  geniusId?: number;
   /** 이 사람과 연결된 대표 곡 ID (디깅 시작용) */
   sampleSongId?: string;
   sampleSongTitle?: string;
@@ -463,19 +637,26 @@ export interface RankedSong {
   title: string;
   artist: string;
   cover: string | null;
+  releaseGroupId?: string | null;
+  isrc?: string | null;
   kept: boolean;
+  keptAt: number | null;
   playMs: number;
   plays: number;
   /** 다시 들은 횟수 (plays - 1, 최소 0) */
   replays: number;
 }
 
+/**
+ * Top 5 계산:
+ * - 곡: 담은 곡(kept=true)만 대상 (탐색만 한 곡 제외), 재생 시간 → 다시 듣기 → 최근 담은 순
+ * - 만든 사람 / 가수: 담은 곡 수(keptSongs) 우선, 같으면 재생 시간(playMs) 순
+ */
 export function computeTopLists(state: ProfileState, limit = 5): {
   makers: RankedPerson[];
   singers: RankedPerson[];
   songs: RankedSong[];
 } {
-  // 만든 사람(핵심 크레딧) 기준 집계와 가수 기준 집계를 각각 정확히 계산
   const makerStats = new Map<string, RankedPerson>();
   const singerStats = new Map<string, RankedPerson>();
 
@@ -494,6 +675,8 @@ export function computeTopLists(state: ProfileState, limit = 5): {
         keptSongs: 0,
         playMs: 0,
         digs: pDoc?.digs ?? 0,
+        image: pDoc?.image,
+        geniusId: pDoc?.geniusId ?? m.geniusId,
       };
       cur.roles = [...new Set([...cur.roles, ...makerRoles])];
       if (s.kept) {
@@ -524,6 +707,8 @@ export function computeTopLists(state: ProfileState, limit = 5): {
         keptSongs: 0,
         playMs: 0,
         digs: pDoc?.digs ?? 0,
+        image: pDoc?.image,
+        geniusId: pDoc?.geniusId,
       };
       if (s.kept) {
         cur.keptSongs += 1;
@@ -541,10 +726,9 @@ export function computeTopLists(state: ProfileState, limit = 5): {
     }
   }
 
-  // songs 문서 없이 people에만 있는 항목(예: 부분 동기화) 보강
   for (const p of Object.values(state.people)) {
     const mRoles = p.roles.filter(isMakerRole);
-    if (mRoles.length && !makerStats.has(p.id) && (p.keptSongs > 0 || p.playMs > 0 || p.digs > 0)) {
+    if (mRoles.length && !makerStats.has(p.id) && p.keptSongs > 0) {
       makerStats.set(p.id, {
         id: p.id,
         name: p.name,
@@ -552,9 +736,11 @@ export function computeTopLists(state: ProfileState, limit = 5): {
         keptSongs: p.keptSongs,
         playMs: p.playMs,
         digs: p.digs,
+        image: p.image,
+        geniusId: p.geniusId,
       });
     }
-    if (p.roles.includes("가수") && !singerStats.has(p.id) && (p.keptSongs > 0 || p.playMs > 0 || p.digs > 0)) {
+    if (p.roles.includes("가수") && !singerStats.has(p.id) && p.keptSongs > 0) {
       singerStats.set(p.id, {
         id: p.id,
         name: p.name,
@@ -562,6 +748,8 @@ export function computeTopLists(state: ProfileState, limit = 5): {
         keptSongs: p.keptSongs,
         playMs: p.playMs,
         digs: p.digs,
+        image: p.image,
+        geniusId: p.geniusId,
       });
     }
   }
@@ -570,33 +758,36 @@ export function computeTopLists(state: ProfileState, limit = 5): {
     b.keptSongs - a.keptSongs || b.playMs - a.playMs || b.digs - a.digs || a.name.localeCompare(b.name);
 
   const makers = [...makerStats.values()]
-    .filter((p) => p.keptSongs > 0 || p.playMs > 0)
+    .filter((p) => p.keptSongs > 0)
     .sort(byPersonRank)
     .slice(0, limit);
 
   const singers = [...singerStats.values()]
-    .filter((p) => p.keptSongs > 0 || p.playMs > 0)
+    .filter((p) => p.keptSongs > 0)
     .sort(byPersonRank)
     .slice(0, limit);
 
+  // 탐색만 한 곡(kept=false)은 제외하고 담은 곡만 재생 시간 → 다시 듣기 → 최근 담은 순
   const songs: RankedSong[] = Object.values(state.songs)
-    .filter((s) => s.playMs > 0 || s.plays > 0 || s.kept)
+    .filter((s) => s.kept)
     .map((s) => ({
       id: s.id,
       title: s.title,
       artist: s.artist,
       cover: s.cover,
+      releaseGroupId: s.releaseGroupId ?? null,
+      isrc: s.isrc ?? null,
       kept: s.kept,
+      keptAt: s.keptAt,
       playMs: s.playMs,
       plays: s.plays,
       replays: Math.max(0, s.plays - 1),
     }))
-    // playMs + 다시 들은 횟수(1회당 30초 가중) 우선, 같으면 담은 곡·최근 순
     .sort(
       (a, b) =>
-        b.playMs + b.replays * 30_000 - (a.playMs + a.replays * 30_000) ||
+        b.playMs - a.playMs ||
         b.replays - a.replays ||
-        Number(b.kept) - Number(a.kept) ||
+        (b.keptAt ?? 0) - (a.keptAt ?? 0) ||
         a.title.localeCompare(b.title),
     )
     .slice(0, limit);
@@ -604,23 +795,142 @@ export function computeTopLists(state: ProfileState, limit = 5): {
   return { makers, singers, songs };
 }
 
-export interface GraphPersonNode {
-  kind: "person";
+function hasBatchim(word: string): boolean {
+  const ch = word.trim().charCodeAt(word.trim().length - 1) - 0xac00;
+  return ch >= 0 && ch < 11172 && ch % 28 !== 0;
+}
+
+function josaWa(word: string): string {
+  return hasBatchim(word) ? "과" : "와";
+}
+
+function josaReul(word: string): string {
+  return hasBatchim(word) ? "을" : "를";
+}
+
+/** 맨 위 한 문장 요약: "당신이 담은 곡은 OO와 OO를 중심으로 모여 있어요" */
+export function buildProfileHeadline(state: ProfileState): string | null {
+  const top = computeTopLists(state, 2);
+  const focusPeople = top.makers.length > 0 ? top.makers : top.singers;
+  if (focusPeople.length === 0) return null;
+  if (focusPeople.length === 1) {
+    const a = focusPeople[0].name;
+    return `당신이 담은 곡은 ${a}${josaReul(a)} 중심으로 모여 있어요`;
+  }
+  const a = focusPeople[0].name;
+  const b = focusPeople[1].name;
+  return `당신이 담은 곡은 ${a}${josaWa(a)} ${b}${josaReul(b)} 중심으로 모여 있어요`;
+}
+
+export interface EasyPersonRow {
   id: string;
   name: string;
   roles: string[];
-  primaryRole: "작곡" | "작사" | "편곡" | "프로듀서" | "가수";
   keptSongs: number;
   playMs: number;
+  image?: string | null;
+  geniusId?: number;
   sampleSongId?: string;
+  songs: Array<{
+    id: string;
+    title: string;
+    artist: string;
+    cover: string | null;
+    releaseGroupId?: string | null;
+    isrc?: string | null;
+  }>;
+}
+
+/** 쉽게 보기 목록: keptSongs 순 상위 인물(최대 30명)과 각자가 참여한 담은 곡 목록 */
+export function computeEasyPeople(state: ProfileState, maxPeople = 30): EasyPersonRow[] {
+  const keptSongs = Object.values(state.songs)
+    .filter((s) => s.kept)
+    .sort((a, b) => (b.keptAt ?? b.lastAt) - (a.keptAt ?? a.lastAt));
+
+  const map = new Map<string, EasyPersonRow>();
+
+  for (const s of keptSongs) {
+    const perSong = new Map<string, { name: string; roles: string[]; geniusId?: number }>();
+    for (const m of s.makers) {
+      const pid = safeDocId(m.id);
+      const prev = perSong.get(pid);
+      perSong.set(pid, {
+        name: m.name,
+        roles: [...new Set([...(prev?.roles ?? []), ...m.roles])],
+        geniusId: prev?.geniusId ?? m.geniusId,
+      });
+    }
+    for (const sg of s.singers ?? []) {
+      const pid = safeDocId(sg.id);
+      const prev = perSong.get(pid);
+      perSong.set(pid, {
+        name: sg.name,
+        roles: [...new Set([...(prev?.roles ?? []), "가수"])],
+        geniusId: prev?.geniusId,
+      });
+    }
+    for (const [pid, info] of perSong) {
+      const pDoc = state.people[pid];
+      const cur: EasyPersonRow = map.get(pid) ?? {
+        id: pid,
+        name: pDoc?.name || info.name,
+        roles: [],
+        keptSongs: 0,
+        playMs: pDoc?.playMs ?? 0,
+        image: pDoc?.image,
+        geniusId: pDoc?.geniusId ?? info.geniusId,
+        sampleSongId: s.id,
+        songs: [],
+      };
+      cur.roles = [...new Set([...cur.roles, ...info.roles])];
+      cur.keptSongs += 1;
+      cur.songs.push({
+        id: s.id,
+        title: s.title,
+        artist: s.artist,
+        cover: s.cover,
+        releaseGroupId: s.releaseGroupId ?? null,
+        isrc: s.isrc ?? null,
+      });
+      map.set(pid, cur);
+    }
+  }
+
+  // 만든 사람(작곡·작사·편곡·프로듀서)을 같은 곡 수일 때 가수 전용보다 먼저 배치
+  const hasCoreRole = (r: EasyPersonRow) => r.roles.some(isMakerRole);
+  return [...map.values()]
+    .sort(
+      (a, b) =>
+        b.keptSongs - a.keptSongs ||
+        Number(hasCoreRole(b)) - Number(hasCoreRole(a)) ||
+        b.playMs - a.playMs ||
+        a.name.localeCompare(b.name),
+    )
+    .slice(0, maxPeople);
+}
+
+export interface GraphPersonNode {
+  kind: "person";
+  id: string;
+  rawId: string;
+  name: string;
+  roles: string[];
+  keptSongs: number;
+  playMs: number;
+  image?: string | null;
+  sampleSongId?: string;
+  songTitles: string[];
 }
 
 export interface GraphSongNode {
   kind: "song";
   id: string;
+  rawId: string;
   title: string;
   artist: string;
   cover: string | null;
+  releaseGroupId?: string | null;
+  isrc?: string | null;
 }
 
 export type GraphNode = GraphPersonNode | GraphSongNode;
@@ -631,106 +941,182 @@ export interface GraphEdge {
   role: string;
 }
 
-function pickPrimaryRole(roles: string[]): GraphPersonNode["primaryRole"] {
-  if (roles.includes("작곡") || roles.includes("작사·작곡")) return "작곡";
-  if (roles.includes("작사")) return "작사";
-  if (roles.includes("편곡")) return "편곡";
-  if (roles.includes("프로듀서")) return "프로듀서";
-  return "가수";
-}
-
 /**
- * 내 음악을 만든 사람 지도 데이터:
- * - 담은 곡과 그 곡의 크레딧 인물(만든 사람 + 가수), 사람 노드는 keptSongs(in-degree) 상위 maxPeople명(30명)만
+ * 연결 지도 데이터:
+ * - minKeptSongs: 기본 2 (keptSongs 2 이상인 사람만), "모두 보기"면 1 (상위 30명까지)
  */
 export function buildCreditGraph(
   state: ProfileState,
   maxPeople = 30,
-): { nodes: GraphNode[]; edges: GraphEdge[]; keptSongCount: number } {
+  minKeptSongs = 1,
+): { nodes: GraphNode[]; edges: GraphEdge[]; keptSongCount: number; totalQualifiedAll: number } {
   const keptSongs = Object.values(state.songs).filter((s) => s.kept);
   if (keptSongs.length < 3) {
-    return { nodes: [], edges: [], keptSongCount: keptSongs.length };
+    return { nodes: [], edges: [], keptSongCount: keptSongs.length, totalQualifiedAll: 0 };
   }
 
-  const personAgg = new Map<
-    string,
-    { id: string; name: string; roles: Set<string>; keptCount: number; playMs: number; sampleSongId: string }
-  >();
-  const rawEdges: Array<{ personNodeId: string; songNodeId: string; personRawId: string; role: string }> = [];
+  const easyAll = computeEasyPeople(state, maxPeople);
+  const filteredPeople = easyAll.filter((p) => p.keptSongs >= minKeptSongs);
 
-  for (const s of keptSongs) {
-    const songNodeId = `s:${s.id}`;
-    const perSong = new Map<string, { name: string; roles: string[] }>();
-    for (const m of s.makers) {
-      const pid = safeDocId(m.id);
-      const prev = perSong.get(pid);
-      perSong.set(pid, { name: m.name, roles: [...new Set([...(prev?.roles ?? []), ...m.roles])] });
-    }
-    for (const sg of s.singers ?? []) {
-      const pid = safeDocId(sg.id);
-      const prev = perSong.get(pid);
-      perSong.set(pid, { name: sg.name, roles: [...new Set([...(prev?.roles ?? []), "가수"])] });
-    }
-    for (const [pid, info] of perSong) {
-      const cur = personAgg.get(pid) ?? {
-        id: pid,
-        name: state.people[pid]?.name || info.name,
-        roles: new Set<string>(),
-        keptCount: 0,
-        playMs: state.people[pid]?.playMs ?? 0,
-        sampleSongId: s.id,
-      };
-      info.roles.forEach((r) => cur.roles.add(r));
-      cur.keptCount += 1;
-      personAgg.set(pid, cur);
-      rawEdges.push({
-        personNodeId: `p:${pid}`,
-        songNodeId,
-        personRawId: pid,
-        role: info.roles[0] ?? "크레딧",
-      });
+  const allowedPeople = new Set(filteredPeople.map((p) => p.id));
+  const edges: GraphEdge[] = [];
+  const connectedSongIds = new Set<string>();
+
+  for (const p of filteredPeople) {
+    for (const s of p.songs) {
+      if (!allowedPeople.has(p.id)) continue;
+      edges.push({ source: `p:${p.id}`, target: `s:${s.id}`, role: p.roles[0] ?? "크레딧" });
+      connectedSongIds.add(s.id);
     }
   }
 
-  const topPeople = [...personAgg.values()]
-    .sort((a, b) => b.keptCount - a.keptCount || b.playMs - a.playMs || a.name.localeCompare(b.name))
-    .slice(0, maxPeople);
-
-  const allowedPeople = new Set(topPeople.map((p) => p.id));
-  const edges: GraphEdge[] = rawEdges
-    .filter((e) => allowedPeople.has(e.personRawId))
-    .map((e) => ({ source: e.personNodeId, target: e.songNodeId, role: e.role }));
-
-  const connectedSongIds = new Set(edges.map((e) => e.target));
   const songNodes: GraphSongNode[] = keptSongs
-    .filter((s) => connectedSongIds.has(`s:${s.id}`))
+    .filter((s) => connectedSongIds.has(s.id))
     .map((s) => ({
       kind: "song",
       id: `s:${s.id}`,
+      rawId: s.id,
       title: s.title,
       artist: s.artist,
       cover: s.cover,
+      releaseGroupId: s.releaseGroupId ?? null,
+      isrc: s.isrc ?? null,
     }));
 
-  const personNodes: GraphPersonNode[] = topPeople.map((p) => {
-    const roles = [...p.roles];
-    return {
-      kind: "person",
-      id: `p:${p.id}`,
-      name: p.name,
-      roles,
-      primaryRole: pickPrimaryRole(roles),
-      keptSongs: p.keptCount,
-      playMs: p.playMs,
-      sampleSongId: p.sampleSongId,
-    };
-  });
+  const personNodes: GraphPersonNode[] = filteredPeople.map((p) => ({
+    kind: "person",
+    id: `p:${p.id}`,
+    rawId: p.id,
+    name: p.name,
+    roles: p.roles,
+    keptSongs: p.keptSongs,
+    playMs: p.playMs,
+    image: p.image,
+    sampleSongId: p.sampleSongId,
+    songTitles: p.songs.map((s) => s.title),
+  }));
 
   return {
     nodes: [...personNodes, ...songNodes],
     edges,
     keptSongCount: keptSongs.length,
+    totalQualifiedAll: easyAll.length,
   };
+}
+
+export interface BridgePerson {
+  id: string;
+  name: string;
+  roles: string[];
+  singerCount: number;
+  singers: string[];
+  keptSongs: number;
+}
+
+export interface NetworkMetrics {
+  /** 연결 수(in-degree) 상위 인물 */
+  topDegree: Array<{ id: string; name: string; roles: string[]; keptSongs: number }>;
+  /** 다리 역할: 서로 다른 가수의 담은 곡을 2명 이상 잇는 만든 사람 (가수 수 순) */
+  bridges: BridgePerson[];
+  /** 묶음 수: 담은 곡과 크레딧 인물로 이루어진 연결 덩어리(connected components) 수 */
+  componentCount: number;
+}
+
+/** "네트워크로 보면" 지표 3가지 계산 */
+export function computeNetworkMetrics(state: ProfileState, limit = 5): NetworkMetrics {
+  const keptSongs = Object.values(state.songs).filter((s) => s.kept);
+  const easy = computeEasyPeople(state, 100);
+
+  const topDegree = easy.slice(0, limit).map((p) => ({
+    id: p.id,
+    name: p.name,
+    roles: p.roles,
+    keptSongs: p.keptSongs,
+  }));
+
+  // 다리 역할: 만든 사람(작곡·작사·편곡·프로듀서) 중 만든 담은 곡들의 대표 가수 수가 2 이상인 사람
+  const bridgeMap = new Map<
+    string,
+    { id: string; name: string; roles: Set<string>; singersByNorm: Map<string, string>; keptSongs: number }
+  >();
+
+  for (const s of keptSongs) {
+    const primarySinger = (s.singers?.[0]?.name || artistChips(s.artist)[0] || s.artist).trim();
+    const singerKey = normLoose(primarySinger);
+    if (!singerKey) continue;
+
+    const seenMakers = new Set<string>();
+    for (const m of s.makers) {
+      const mRoles = m.roles.filter(isMakerRole);
+      if (!mRoles.length) continue;
+      const pid = safeDocId(m.id);
+      if (seenMakers.has(pid)) continue;
+      seenMakers.add(pid);
+
+      const pDoc = state.people[pid];
+      const cur = bridgeMap.get(pid) ?? {
+        id: pid,
+        name: pDoc?.name || m.name,
+        roles: new Set<string>(),
+        singersByNorm: new Map<string, string>(),
+        keptSongs: 0,
+      };
+      mRoles.forEach((r) => cur.roles.add(r));
+      if (!cur.singersByNorm.has(singerKey)) cur.singersByNorm.set(singerKey, primarySinger);
+      cur.keptSongs += 1;
+      bridgeMap.set(pid, cur);
+    }
+  }
+
+  const bridges: BridgePerson[] = [...bridgeMap.values()]
+    .filter((b) => b.singersByNorm.size >= 2)
+    .map((b) => ({
+      id: b.id,
+      name: b.name,
+      roles: [...b.roles],
+      singerCount: b.singersByNorm.size,
+      singers: [...b.singersByNorm.values()],
+      keptSongs: b.keptSongs,
+    }))
+    .sort((a, b) => b.singerCount - a.singerCount || b.keptSongs - a.keptSongs || a.name.localeCompare(b.name))
+    .slice(0, limit);
+
+  // 묶음 수: 담은 곡 노드와 크레딧 인물 노드의 양방향 연결 그래프에서 곡이 속한 연결 덩어리 개수
+  let componentCount = 0;
+  if (keptSongs.length > 0) {
+    const adj = new Map<string, Set<string>>();
+    const link = (u: string, v: string) => {
+      if (!adj.has(u)) adj.set(u, new Set());
+      if (!adj.has(v)) adj.set(v, new Set());
+      adj.get(u)!.add(v);
+      adj.get(v)!.add(u);
+    };
+    for (const s of keptSongs) {
+      const su = `s:${s.id}`;
+      if (!adj.has(su)) adj.set(su, new Set());
+      for (const m of s.makers) link(su, `p:${safeDocId(m.id)}`);
+      for (const sg of s.singers ?? []) link(su, `p:${safeDocId(sg.id)}`);
+    }
+    const visited = new Set<string>();
+    for (const s of keptSongs) {
+      const start = `s:${s.id}`;
+      if (visited.has(start)) continue;
+      componentCount++;
+      const q = [start];
+      visited.add(start);
+      while (q.length) {
+        const cur = q.shift()!;
+        for (const nxt of adj.get(cur) ?? []) {
+          if (!visited.has(nxt)) {
+            visited.add(nxt);
+            q.push(nxt);
+          }
+        }
+      }
+    }
+  }
+
+  return { topDegree, bridges, componentCount };
 }
 
 export function longestSessionPath(state: ProfileState): PathStep[] {

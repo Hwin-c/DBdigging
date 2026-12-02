@@ -1,4 +1,4 @@
-import { mergeCredits } from "../credits";
+import { mergeCredits, sameName } from "../credits";
 import { PERFORMER_ROLE, type CardPerson, type DeckCard } from "../deck";
 import { artistChips } from "../filters";
 import { linkedNow } from "../geniusLink";
@@ -7,7 +7,7 @@ import type { ProfileMaker, ProfileSinger, ProfileSongInput } from "./types";
 
 const normName = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[\s\p{P}\p{S}]+/gu, "");
 
-/** DeckCard에서 프로필 저장용 곡·크레딧·가수 정보를 뽑는다 */
+/** DeckCard에서 프로필 저장용 곡·크레딧·가수 정보를 뽑는다 (Genius ID 보존) */
 export function songInputFromCard(card: DeckCard): ProfileSongInput {
   const mbMakers: CardPerson[] =
     card.credits ??
@@ -27,12 +27,16 @@ export function songInputFromCard(card: DeckCard): ProfileSongInput {
     geniusPeople.map((p) => ({ name: p.name, url: p.url, roles: p.roles })),
   );
 
+  const findGeniusId = (name: string): number | undefined =>
+    geniusPeople.find((gp) => sameName(gp.name, name))?.geniusId;
+
   const makers: ProfileMaker[] = [];
   const makerByNorm = new Map<string, string>();
 
   for (const { person } of merged.mb) {
     const id = safeDocId(person.personId);
-    makers.push({ id, name: person.name, roles: person.roles });
+    const geniusId = findGeniusId(person.name);
+    makers.push({ id, name: person.name, roles: person.roles, ...(geniusId ? { geniusId } : {}) });
     const nk = normName(person.name);
     if (nk) makerByNorm.set(nk, id);
   }
@@ -44,7 +48,8 @@ export function songInputFromCard(card: DeckCard): ProfileSongInput {
     if (haveIds.has(id)) continue;
     haveIds.add(id);
     const name = linked ? linked.name : g.name;
-    makers.push({ id, name, roles: g.roles });
+    const geniusId = findGeniusId(g.name);
+    makers.push({ id, name, roles: g.roles, ...(geniusId ? { geniusId } : {}) });
     const nk = normName(name);
     if (nk && !makerByNorm.has(nk)) makerByNorm.set(nk, id);
   }
@@ -67,6 +72,7 @@ export function songInputFromCard(card: DeckCard): ProfileSongInput {
     title: card.title,
     artist: card.artist,
     cover: card.cover ?? card.preview?.cover ?? null,
+    releaseGroupId: card.releaseGroupId ?? null,
     isrc: card.isrc ?? null,
     makers,
     singers,

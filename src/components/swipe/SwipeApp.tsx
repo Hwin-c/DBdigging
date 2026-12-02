@@ -3,11 +3,11 @@ import clsx from "clsx";
 import { Bookmark, Loader2, X } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Deck, SOUND_MODES, isSpotifyCardId, modeToast, type DeckCard, type DeckNotice, type DeckSnapshot } from "@/lib/deck";
+import { Deck, SOUND_MODES, modeToast, type DeckCard, type DeckNotice, type DeckSnapshot } from "@/lib/deck";
 import { loadNote, saveNote, topPeople, type NoteItem } from "@/lib/note";
 import { player, subscribeAudioPlay, type PlayerState } from "@/lib/preview";
-import { profileTracker, songInputFromCard } from "@/lib/profile";
-import { AuthMenu } from "../profile/AuthMenu";
+import { profileSongsToNoteItems, profileTracker, songInputFromCard } from "@/lib/profile";
+import { AuthMenu, useProfileSnapshot } from "../profile/AuthMenu";
 import { SourceFooter } from "../dig/SourceFooter";
 import { Cover } from "./Cover";
 import { EXAMPLES, type ExampleSong, type ExamplesFile } from "./examples";
@@ -63,6 +63,11 @@ export function SwipeApp() {
   const deckRef = useRef<Deck | null>(null);
   const [snap, setSnap] = useState<DeckSnapshot>(EMPTY);
   const [note, setNote] = useState<NoteItem[]>([]);
+  const { user, state: profileState } = useProfileSnapshot();
+  const userRef = useRef(user);
+  userRef.current = user;
+  const accountNote = useMemo(() => profileSongsToNoteItems(profileState), [profileState]);
+  const activeNote = user ? accountNote : note;
   const [leaving, setLeaving] = useState<{ card: DeckCard; dir: SwipeDir; n: number } | null>(null);
   const [toast, setToast] = useState<DeckNotice | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -251,24 +256,26 @@ export function SwipeApp() {
       player.stop();
       setLeaving((l) => ({ card: c, dir, n: (l?.n ?? 0) + 1 }));
       if (dir === "right") {
-        setNote((prev) => {
-          if (prev.some((x) => x.id === c.id)) return prev;
-          const next: NoteItem[] = [
-            {
-              id: c.id,
-              title: c.title,
-              artist: c.artist,
-              releaseGroupId: c.releaseGroupId,
-              isrc: c.isrc,
-              cover: c.cover ?? c.preview?.cover,
-              people: c.via.map((v) => ({ id: v.personId, name: v.name, role: v.role })),
-              addedAt: Date.now(),
-            },
-            ...prev,
-          ];
-          saveNote(next);
-          return next;
-        });
+        if (!userRef.current) {
+          setNote((prev) => {
+            if (prev.some((x) => x.id === c.id)) return prev;
+            const next: NoteItem[] = [
+              {
+                id: c.id,
+                title: c.title,
+                artist: c.artist,
+                releaseGroupId: c.releaseGroupId,
+                isrc: c.isrc,
+                cover: c.cover ?? c.preview?.cover,
+                people: c.via.map((v) => ({ id: v.personId, name: v.name, role: v.role })),
+                addedAt: Date.now(),
+              },
+              ...prev,
+            ];
+            saveNote(next);
+            return next;
+          });
+        }
         d.keep();
         profileTracker.keep(songInputFromCard(c), d.snapshot().path);
       } else {
@@ -321,20 +328,24 @@ export function SwipeApp() {
   const examples: ExampleSong[] = examplesFile?.songs ?? EXAMPLES;
   // 시작 화면에 떠 있는 커버: 담은 곡이 있으면 그 커버(최근 담은 순, 노트는 최근 것이 앞), 모자라면 예시 곡으로 채운다
   const floating: FloatingSong[] = useMemo(() => {
-    const list = [...note.slice(0, FLOATING_MAX), ...examples];
+    const list = [...activeNote.slice(0, FLOATING_MAX), ...examples];
     const seen = new Set<string>();
     return list.filter((s) => !seen.has(s.id) && seen.add(s.id));
-  }, [note, examples]);
+  }, [activeNote, examples]);
 
-  const removeNote = (id: string) =>
+  const removeNote = (id: string) => {
+    if (user) {
+      profileTracker.unkeep(id);
+      return;
+    }
     setNote((prev) => {
       const next = prev.filter((x) => x.id !== id);
       saveNote(next);
       return next;
     });
+  };
 
   const focus = useCallback((id: string | null) => deckRef.current?.focus(id), []);
-  const listHref = `/?view=list${origin && !isSpotifyCardId(origin.id) ? `&rec=${origin.id}` : ""}`;
 
   return (
     <div className="min-h-screen bg-white text-black">
@@ -354,18 +365,8 @@ export function SwipeApp() {
             href="#note"
             className="flex min-h-[44px] items-center rounded-full px-3 text-[14px] text-[#6E6E73] hover:text-black"
           >
-            디깅 노트 {note.length > 0 && <span className="ml-1 text-black">{note.length}</span>}
+            디깅 노트 {activeNote.length > 0 && <span className="ml-1 text-black">{activeNote.length}</span>}
           </a>
-          <button
-            type="button"
-            onClick={() => {
-              player.stop();
-              router.push(listHref);
-            }}
-            className="hidden min-h-[44px] items-center rounded-full border border-[#E5E5E5] px-4 text-[14px] hover:border-black md:inline-flex"
-          >
-            목록 보기
-          </button>
           <AuthMenu currentPath="/" />
         </div>
       </header>
@@ -377,7 +378,7 @@ export function SwipeApp() {
           examplesLabel={
             examplesFile?.songs.some((s) => s.popular) ? `${examplesFile.title} · 기준 ${examplesFile.date}` : undefined
           }
-          note={note}
+          note={activeNote}
           onStart={start}
         />
       )}
@@ -602,7 +603,7 @@ export function SwipeApp() {
         </main>
       )}
 
-      <NoteSection items={note} onRemove={removeNote} onStart={start} />
+      <NoteSection items={activeNote} signedIn={!!user} onRemove={removeNote} onStart={start} />
 
       <div className="mx-auto max-w-[960px] px-4">
         <SourceFooter light />
@@ -613,10 +614,12 @@ export function SwipeApp() {
 
 function NoteSection({
   items,
+  signedIn,
   onRemove,
   onStart,
 }: {
   items: NoteItem[];
+  signedIn: boolean;
   onRemove: (id: string) => void;
   onStart: (s: { id: string }) => void;
 }) {
@@ -626,7 +629,9 @@ function NoteSection({
       <h2 className="text-[22px] font-bold tracking-[-0.03em]">디깅 노트</h2>
       {items.length === 0 ? (
         <p className="mt-2 text-[14px] text-[#6E6E73]">
-          마음에 드는 카드를 오른쪽으로 넘기면 여기에 담겨요. 이 브라우저에만 저장돼요.
+          {signedIn
+            ? "마음에 드는 카드를 오른쪽으로 넘기면 내 계정의 디깅 노트에 담겨요."
+            : "마음에 드는 카드를 오른쪽으로 넘기면 여기에 담겨요. 이 브라우저에만 저장돼요."}
         </p>
       ) : (
         <>
