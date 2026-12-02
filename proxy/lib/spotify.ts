@@ -71,3 +71,50 @@ export async function searchTracks(q: string, limit: number, lang?: string, offs
   const j = (await res.json()) as { tracks?: { items?: SpTrack[] } };
   return (j.tracks?.items ?? []).map(toTrack);
 }
+
+interface SpArtistItem {
+  id: string;
+  name: string;
+  images?: Array<{ url: string; width?: number; height?: number }>;
+}
+
+function pickArtistImage(images: SpArtistItem["images"]): string | null {
+  const imgs = [...(images ?? [])].sort((a, b) => (b.width ?? 0) - (a.width ?? 0));
+  if (!imgs.length) return null;
+  const mid = imgs.find((i) => (i.width ?? 0) <= 360 && (i.width ?? 0) >= 160) ?? imgs[0];
+  return mid?.url ?? null;
+}
+
+async function searchArtistsRaw(q: string, limit: number, lang?: string): Promise<SpArtistItem[]> {
+  const t = await getToken();
+  const sp = new URLSearchParams({ q, type: "artist", market: "KR", limit: String(limit) });
+  const res = await fetch(`https://api.spotify.com/v1/search?${sp}`, {
+    headers: { Authorization: `Bearer ${t}`, ...(lang ? { "Accept-Language": lang } : {}) },
+  });
+  if (res.status === 401) token = null;
+  if (!res.ok) throw new UpstreamError("Spotify", res.status, retryAfterOf(res));
+  const j = (await res.json()) as { artists?: { items?: SpArtistItem[] } };
+  return j.artists?.items ?? [];
+}
+
+/** Spotify type=artist 검색: 이름(한국어·영어 표기)이 정확히 일치하는 아티스트의 이미지만 돌려준다 */
+export async function findSpotifyArtistImage(
+  name: string,
+  exactMatch: (a: string, b: string) => boolean,
+): Promise<string | null> {
+  const q = name.trim();
+  if (!q) return null;
+  const [koItems, enItems] = await Promise.all([
+    searchArtistsRaw(q, 5, "ko"),
+    searchArtistsRaw(q, 5).catch(() => [] as SpArtistItem[]),
+  ]);
+  const enById = new Map(enItems.map((a) => [a.id, a]));
+  for (const a of [...koItems, ...enItems]) {
+    const enName = enById.get(a.id)?.name;
+    if (exactMatch(a.name, q) || (enName && exactMatch(enName, q))) {
+      const img = pickArtistImage(a.images);
+      if (img) return img;
+    }
+  }
+  return null;
+}

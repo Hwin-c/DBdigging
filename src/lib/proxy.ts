@@ -10,7 +10,7 @@ export const PROXY_BASE = "https://dbdigging-proxy.vercel.app";
 export const PROXY_TIMEOUT_MS = 5000;
 
 /** 중계 서버 호출 수 (측정용, 캐시 적중은 세지 않음) */
-export const proxyStats = { search: 0, credits: 0, failed: 0 };
+export const proxyStats = { search: 0, credits: 0, person: 0, failed: 0 };
 
 export class ProxyError extends Error {
   constructor(
@@ -144,6 +144,40 @@ export function geniusCredits(c: { title: string; artist: string; isrc?: string 
       })
       .finally(() => creditInflight.delete(key));
     creditInflight.set(key, p);
+  }
+  return p;
+}
+
+/* ───────── 인물 사진 (Genius → Spotify) ───────── */
+
+export interface PersonImageResult {
+  image: string | null;
+  source: "genius" | "spotify" | null;
+}
+
+const personImgCache = new TwoLevelCache("pi:"); // 기본 TTL 7일
+const personImgInflight = new Map<string, Promise<PersonImageResult>>();
+
+/** 인물 사진 조회 (/api/person). 성공 결과(없음 포함)는 7일 캐시, 중계 서버 오류는 저장하지 않는다 */
+export function fetchPersonImage(opts: { name: string; geniusId?: number | null }): Promise<PersonImageResult> {
+  const name = opts.name.trim();
+  const gid = opts.geniusId && opts.geniusId > 0 ? String(opts.geniusId) : "";
+  const key = `${gid}|${name.toLowerCase()}`;
+  const hit = personImgCache.get<PersonImageResult>(key);
+  if (hit !== undefined) return Promise.resolve(hit);
+  let p = personImgInflight.get(key);
+  if (!p) {
+    proxyStats.person++;
+    p = proxyGet<PersonImageResult>("/api/person", {
+      ...(name ? { name } : {}),
+      ...(gid ? { geniusId: gid } : {}),
+    })
+      .then((r) => {
+        personImgCache.set(key, r);
+        return r;
+      })
+      .finally(() => personImgInflight.delete(key));
+    personImgInflight.set(key, p);
   }
   return p;
 }

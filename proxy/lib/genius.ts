@@ -17,6 +17,8 @@ interface GArtist {
   id: number;
   name: string;
   url?: string;
+  image_url?: string;
+  alternate_names?: string[];
 }
 interface GHit {
   type: string;
@@ -99,4 +101,45 @@ export async function getCredits(candidates: Array<{ title: string; artist: stri
     genius: { id: song.id, url: song.url ?? hit.url ?? null, title: song.title, artist: hit.primary_artist?.name ?? "" },
     people: [...people.values()],
   };
+}
+
+/**
+ * Genius 기본 아바타 판별 (2026-12-02 실측 확인):
+ * 사진이 없는 인물은 https://assets.genius.com/images/default_cover_image.png 또는 default_avatar* 를 돌려준다.
+ */
+export function isGeniusDefaultImage(url: string | null | undefined): boolean {
+  if (!url) return true;
+  return /assets\.genius\.com\/images\/default_|\/default_(?:avatar|cover_image|banner)/i.test(url);
+}
+
+/** Genius 인물 사진 조회: geniusId가 있으면 /artists/{id}, 없으면 /search 결과의 primary_artist 중 이름 정확 일치만 */
+export async function getGeniusPersonImage(opts: {
+  geniusId?: number | null;
+  name?: string;
+  exactMatch: (a: string, b: string) => boolean;
+}): Promise<string | null> {
+  if (opts.geniusId && opts.geniusId > 0) {
+    try {
+      const d = await genius<{ response?: { artist?: GArtist } }>(`/artists/${opts.geniusId}?text_format=plain`);
+      const img = d.response?.artist?.image_url ?? null;
+      if (img && !isGeniusDefaultImage(img)) return img;
+    } catch (e) {
+      if (e instanceof UpstreamError && e.status === 404) {
+        /* 없는 ID면 이름 경로로 진행 */
+      } else {
+        throw e;
+      }
+    }
+  }
+  const q = (opts.name ?? "").trim();
+  if (!q) return null;
+  const s = await genius<{ response?: { hits?: GHit[] } }>(`/search?q=${encodeURIComponent(q)}`);
+  for (const h of s.response?.hits ?? []) {
+    const pa = h.result?.primary_artist;
+    if (!pa?.name) continue;
+    if (opts.exactMatch(pa.name, q) && pa.image_url && !isGeniusDefaultImage(pa.image_url)) {
+      return pa.image_url;
+    }
+  }
+  return null;
 }
