@@ -8,6 +8,7 @@
  */
 import {
   artistChips,
+  artistMatches,
   baseTitle,
   isBackingTrack,
   isNonSong,
@@ -20,9 +21,11 @@ import {
 import { looseSameName, mergeCredits, sameName } from "../src/lib/credits.ts";
 import { candidateNames, judge } from "../src/lib/geniusLink.ts";
 import { artistInQuery, dedupeSpotifyTracks, organizeSpotifyResults, titleIsQuery } from "../src/lib/startSearch.ts";
-import { decayPeople, filterSingerSpotifyTracks, isTransientLookupError, personStatusNotice, WEIGHT } from "../src/lib/deck.ts";
+import { decayPeople, filterSingerSpotifyTracks, isTransientLookupError, josaIga, personStatusNotice, WEIGHT } from "../src/lib/deck.ts";
 import { MbError } from "../src/lib/mb/client.ts";
-import { ProxyError } from "../src/lib/proxy.ts";
+import { pickDeezerSearchResult, pickItunesResult } from "../src/lib/preview.ts";
+import { pickSpotifyWidgetTrack, ProxyError } from "../src/lib/proxy.ts";
+import { songInputFromCard } from "../src/lib/profile/cardInfo.ts";
 import {
   buildCreditGraph,
   buildProfileHeadline,
@@ -501,6 +504,84 @@ check(
   check("Genius 기본 아바타 감지: default_cover_image.png", isGeniusDefaultImage("https://assets.genius.com/images/default_cover_image.png?1700"), true);
   check("Genius 기본 아바타 감지: default_avatar_300.png", isGeniusDefaultImage("https://assets.genius.com/images/default_avatar_300.png"), true);
   check("Genius 실사진 통과: images.genius.com", isGeniusDefaultImage("https://images.genius.com/abcd1234.1000x1000x1.jpg"), false);
+}
+
+// ── [0] 버그: 거짓말도 보여요 - OH MY GIRL에 KOYOTE 표지·미리듣기 오매칭 방지 ──
+{
+  check("가수 일치: OH MY GIRL vs KOYOTE 불일치", artistMatches("KOYOTE", "OH MY GIRL"), false);
+  check("가수 일치: OH MY GIRL vs Kim Hyun Chul 불일치", artistMatches("Kim Hyun Chul", "OH MY GIRL"), false);
+  check("가수 일치: OH MY GIRL vs 오마이걸 (한영 표기 일치)", artistMatches("오마이걸", "OH MY GIRL"), true);
+  check("가수 일치: 오마이걸 vs OH MY GIRL (한영 역방향 일치)", artistMatches("OH MY GIRL", "오마이걸"), true);
+  check("가수 일치: MB 별칭으로 아이유 ↔ IU 일치", artistMatches("IU", "아이유", ["IU", "아이유"]), true);
+
+  // 실제 iTunes US 응답 재현 ("거짓말도 보여요 OH MY GIRL", lengthMs ≈ 238000)
+  const itunesUsResults = [
+    { trackName: "Lies you can see", artistName: "OH MY GIRL", previewUrl: "https://example.com/omg.m4a", trackTimeMillis: 238018, artworkUrl100: "https://example.com/omg/100x100bb.jpg" },
+    { trackName: "거짓말도 보여요", artistName: "Kim Hyun Chul", previewUrl: "https://example.com/khc.m4a", trackTimeMillis: 306040, artworkUrl100: "https://example.com/khc/100x100bb.jpg" },
+    { trackName: "거짓말도 보여요", artistName: "KOYOTE", previewUrl: "https://example.com/koyote.m4a", trackTimeMillis: 234420, artworkUrl100: "https://example.com/koyote/100x100bb.jpg" },
+    { trackName: "거짓말도 보여요 (Instrumental)", artistName: "KOYOTE", previewUrl: "https://example.com/koyote-inst.m4a", trackTimeMillis: 234315 },
+  ];
+  const pickedKorean = pickItunesResult(itunesUsResults, ["거짓말도 보여요"], "OH MY GIRL", { title: "거짓말도 보여요", lengthMs: 238000 });
+  check("iTunes: 거짓말도 보여요 - OH MY GIRL에서 KOYOTE 채택 안 함(미리듣기 없음)", pickedKorean, undefined);
+
+  const pickedEnglishAlias = pickItunesResult(itunesUsResults, ["Lies you can see"], "OH MY GIRL", { title: "거짓말도 보여요", lengthMs: 238000 });
+  check("iTunes: 영문 별칭 Lies you can see에서는 OH MY GIRL 채택", pickedEnglishAlias?.artistName, "OH MY GIRL");
+
+  const pickedKoArtist = pickItunesResult(
+    [{ trackName: "거짓말도 보여요", artistName: "오마이걸", previewUrl: "https://example.com/omg-kr.m4a", trackTimeMillis: 238000 }],
+    ["거짓말도 보여요"],
+    "OH MY GIRL",
+    { title: "거짓말도 보여요", lengthMs: 238000 },
+  );
+  check("iTunes: 한글 가수 표기(오마이걸)는 OH MY GIRL과 일치해 채택", pickedKoArtist?.artistName, "오마이걸");
+
+  // Deezer 제목·가수 검색도 KOYOTE 제외, 오마이걸 채택
+  const dzWrong = pickDeezerSearchResult(
+    [{ id: 1, title: "거짓말도 보여요", duration: 234, preview: "https://example.com/dz-k.mp3", artist: { name: "KOYOTE" } }],
+    "거짓말도 보여요",
+    "OH MY GIRL",
+    { title: "거짓말도 보여요", lengthMs: 238000 },
+  );
+  check("Deezer 검색: KOYOTE 제외", dzWrong, undefined);
+
+  const dzRight = pickDeezerSearchResult(
+    [{ id: 2, title: "거짓말도 보여요", duration: 238, preview: "https://example.com/dz-o.mp3", artist: { name: "오마이걸" } }],
+    "거짓말도 보여요",
+    "OH MY GIRL",
+    { title: "거짓말도 보여요", lengthMs: 238000 },
+  );
+  check("Deezer 검색: 오마이걸 ↔ OH MY GIRL 채택", dzRight?.id, 2);
+
+  // Spotify 위젯 제목 검색도 KOYOTE 제외, 오마이걸 채택
+  const spWrong = pickSpotifyWidgetTrack(
+    [{ id: "sp-koyote", name: "거짓말도 보여요", artists: [{ id: "ak", name: "코요태", nameEn: "KOYOTE" }], album: { name: "A", release_date: "2006", image: null }, isrc: null, duration_ms: 234000 }],
+    { title: "거짓말도 보여요", artist: "OH MY GIRL" },
+  );
+  check("Spotify 위젯 검색: 코요태(KOYOTE) 제외", spWrong, null);
+
+  const spRight = pickSpotifyWidgetTrack(
+    [{ id: "sp-omg", name: "거짓말도 보여요", artists: [{ id: "ao", name: "오마이걸", nameEn: "OH MY GIRL" }], album: { name: "B", release_date: "2016", image: null }, isrc: null, duration_ms: 238000 }],
+    { title: "거짓말도 보여요", artist: "OH MY GIRL" },
+  );
+  check("Spotify 위젯 검색: 오마이걸(OH MY GIRL) 채택", spRight?.id, "sp-omg");
+
+  // 잘못된 곡이 거절된 카드(preview=null, cover=undefined)는 프로필에도 잘못된 표지가 기록되지 않음
+  const cleanInput = songInputFromCard({
+    id: "rec-omg",
+    title: "거짓말도 보여요",
+    artist: "OH MY GIRL",
+    primaryArtist: "omg-id",
+    via: [{ personId: "omg-id", name: "OH MY GIRL", originRole: "노래", role: "노래", fromTitle: "Celebrate" }],
+    preview: null,
+  });
+  check("오매칭 거절 카드: 프로필 저장 cover는 null", cleanInput.cover, null);
+
+  // [5] 이유 문장 조사 확인
+  check("조사: Ryan S. Jhun → 이", josaIga("Ryan S. Jhun"), "이");
+  check("조사: OH MY GIRL → 이", josaIga("OH MY GIRL"), "이");
+  check("조사: Kenzie → 가", josaIga("Kenzie"), "가");
+  check("조사: 황현 → 이", josaIga("황현"), "이");
+  check("조사: 제휘 → 가", josaIga("제휘"), "가");
 }
 
 console.log(`${passed} passed, ${failed} failed`);
