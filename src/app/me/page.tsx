@@ -1,5 +1,10 @@
+import { Suspense } from "react";
 import { MeView } from "@/components/profile/MeView";
 
 export default function MePage() {
-  return <MeView />;
+  return (
+    <Suspense fallback={null}>
+      <MeView />
+    </Suspense>
+  );
 }

@@ -136,6 +136,7 @@ export function SummaryCard({
   topSingers,
   topSongs,
   focusedName,
+  sinceLabel,
 }: {
   userName: string | null;
   totals: ProfileTotals;
@@ -143,6 +144,7 @@ export function SummaryCard({
   topSingers: RankedPerson[];
   topSongs: RankedSong[];
   focusedName: string | null;
+  sinceLabel?: string | null;
 }) {
   const [saving, setSaving] = useState(false);
 
@@ -290,11 +292,11 @@ export function SummaryCard({
           });
         }
 
-        // Top 담은 곡 (정사각형 표지 포함)
+        // Top 담은 곡 (정사각형 표지 포함, likes → 재생 시간 → 다시 듣기 순)
         y += 24;
         ctx.fillStyle = "#6E6E73";
         ctx.font = font(600, 22);
-        ctx.fillText("자주 들은 담은 곡", 88, y);
+        ctx.fillText("가장 아끼는 담은 곡", 88, y);
         y += 48;
         if (!songsToShow.length) {
           ctx.fillStyle = "#9A9A9E";
@@ -305,10 +307,17 @@ export function SummaryCard({
             drawSquareCover(ctx, withImages ? songImgs[idx] : null, 88, y - 30, 40);
             ctx.fillStyle = "#000000";
             ctx.font = font(700, 25);
-            ctx.fillText(truncateText(ctx, `${idx + 1}. ${s.title} — ${s.artist}`, 500), 142, y);
+            ctx.fillText(truncateText(ctx, `${idx + 1}. ${s.title} — ${s.artist}`, 480), 142, y);
             ctx.fillStyle = "#6E6E73";
             ctx.font = font(500, 20);
-            const meta = s.playMs >= 1000 ? formatPlayDuration(s.playMs) : "담은 곡";
+            const meta =
+              s.likes >= 2
+                ? `좋아요 ${s.likes}`
+                : s.playMs >= 1000
+                  ? formatPlayDuration(s.playMs)
+                  : s.fromLegacyNote
+                    ? "재생 기록 없음"
+                    : "담은 곡";
             ctx.fillText(meta, W - 88 - ctx.measureText(meta).width, y);
             y += 54;
           });
@@ -384,6 +393,7 @@ export function SummaryCard({
         <div>
           <dt className="text-[12px] text-[#6E6E73]">들은 시간</dt>
           <dd className="mt-0.5 text-[20px] font-bold tracking-[-0.02em]">{formatPlayDuration(totals.playMs)}</dd>
+          {sinceLabel && <p className="mt-0.5 text-[11px] text-[#9A9A9E]">{sinceLabel}</p>}
         </div>
       </dl>
 
@@ -409,7 +419,7 @@ export function SummaryCard({
           )}
         </div>
         <div>
-          <p className="text-[12px] text-[#6E6E73]">자주 들은 담은 곡</p>
+          <p className="text-[12px] text-[#6E6E73]">가장 아끼는 담은 곡</p>
           {topSongs.length === 0 ? (
             <p className="mt-1.5 text-[13px] text-[#9A9A9E]">곡을 담으면 채워집니다</p>
           ) : (
@@ -430,7 +440,13 @@ export function SummaryCard({
                     </span>
                   </span>
                   <span className="shrink-0 text-[12px] text-[#6E6E73] tabular-nums">
-                    {s.playMs >= 1000 ? formatPlayDuration(s.playMs) : "담은 곡"}
+                    {s.likes >= 2
+                      ? `좋아요 ${s.likes}`
+                      : s.playMs >= 1000
+                        ? formatPlayDuration(s.playMs)
+                        : s.fromLegacyNote
+                          ? "재생 기록 없음"
+                          : "담은 곡"}
                   </span>
                 </li>
               ))}

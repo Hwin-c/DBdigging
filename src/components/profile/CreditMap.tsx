@@ -19,6 +19,7 @@ import {
   type GraphNode,
   type GraphPersonNode,
   type GraphSongNode,
+  type PersonRoleFilter,
   type ProfileState,
 } from "@/lib/profile";
 import { PersonAvatar } from "./PersonAvatar";
@@ -54,12 +55,16 @@ function firstChar(name: string): string {
 
 export function CreditMap({
   state,
+  roleFilter = "all",
   onPickPerson,
+  onOpenPersonPanel,
   onPickSong,
   onGoDig,
 }: {
   state: ProfileState;
+  roleFilter?: PersonRoleFilter;
   onPickPerson: (p: GraphPersonNode) => void;
+  onOpenPersonPanel?: (p: GraphPersonNode) => void;
   onPickSong: (songId: string) => void;
   onGoDig: () => void;
 }) {
@@ -69,7 +74,10 @@ export function CreditMap({
   const [brokenImgs, setBrokenImgs] = useState<Record<string, boolean>>({});
   const [resolvedCovers, setResolvedCovers] = useState<Record<string, string>>({});
 
-  const graph = useMemo(() => buildCreditGraph(state, 30, showAll ? 1 : 2), [state, showAll]);
+  const graph = useMemo(
+    () => buildCreditGraph(state, 30, showAll ? 1 : 2, roleFilter),
+    [state, showAll, roleFilter],
+  );
 
   // 저장된 cover가 없는 곡 노드는 releaseGroupId 또는 Deezer ISRC 커버를 보충 조회
   useEffect(() => {
@@ -374,13 +382,15 @@ export function CreditMap({
                     aria-label={`${n.name}: 담은 곡 ${n.keptSongs}곡`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setSelectedId((prev) => (prev === n.id ? null : n.id));
+                      setSelectedId(n.id);
+                      onOpenPersonPanel?.(n);
                     }}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
                         e.stopPropagation();
-                        setSelectedId((prev) => (prev === n.id ? null : n.id));
+                        setSelectedId(n.id);
+                        onOpenPersonPanel?.(n);
                       }
                     }}
                   >
@@ -445,13 +455,24 @@ export function CreditMap({
                   </span>
                   ({activeNode.songTitles.join(", ")})
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onPickPerson(activeNode)}
-                  className="mt-4 min-h-[38px] w-full rounded-full bg-black px-4 text-[13px] font-semibold text-white"
-                >
-                  이 사람으로 디깅
-                </button>
+                <div className="mt-4 flex flex-col gap-1.5">
+                  {onOpenPersonPanel && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPersonPanel(activeNode)}
+                      className="min-h-[36px] w-full rounded-full border border-black bg-white px-4 text-[13px] font-semibold text-black hover:bg-black hover:text-white"
+                    >
+                      곡 목록 · 프로필 열기
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onPickPerson(activeNode)}
+                    className="min-h-[38px] w-full rounded-full bg-black px-4 text-[13px] font-semibold text-white"
+                  >
+                    이 사람으로 디깅
+                  </button>
+                </div>
               </div>
             ) : (
               <div>
