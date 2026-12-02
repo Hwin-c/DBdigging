@@ -5,7 +5,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Deck, SOUND_MODES, isSpotifyCardId, modeToast, type DeckCard, type DeckNotice, type DeckSnapshot } from "@/lib/deck";
 import { loadNote, saveNote, topPeople, type NoteItem } from "@/lib/note";
-import { player, type PlayerState } from "@/lib/preview";
+import { player, subscribeAudioPlay, type PlayerState } from "@/lib/preview";
+import { profileTracker, songInputFromCard } from "@/lib/profile";
+import { AuthMenu } from "../profile/AuthMenu";
 import { SourceFooter } from "../dig/SourceFooter";
 import { Cover } from "./Cover";
 import { EXAMPLES, type ExampleSong, type ExamplesFile } from "./examples";
@@ -54,6 +56,9 @@ export function SwipeApp() {
   const router = useRouter();
   const params = useSearchParams();
   const dig = params.get("dig");
+  const paramPersonId = params.get("pId");
+  const paramPersonName = params.get("pName");
+  const paramPersonRole = params.get("pRole");
 
   const deckRef = useRef<Deck | null>(null);
   const [snap, setSnap] = useState<DeckSnapshot>(EMPTY);
@@ -94,6 +99,82 @@ export function SwipeApp() {
     player.stop();
     void d.start(dig);
   }, [dig]);
+
+  // 카드 사본 보관 (오디오 재생 종료 시점에도 곡·크레딧 정보를 알기 위함)
+  const cardMapRef = useRef(new Map<string, DeckCard>());
+  useEffect(() => {
+    for (const c of snap.queue) cardMapRef.current.set(c.id, c);
+  }, [snap.queue]);
+
+  // 실제 audio 미리듣기 재생 시간(ms) 수집
+  useEffect(
+    () =>
+      subscribeAudioPlay((key, playedMs, isFirst) => {
+        const c = cardMapRef.current.get(key);
+        if (c) profileTracker.playAudio(songInputFromCard(c), playedMs, isFirst);
+      }),
+    [],
+  );
+
+  // 시작 곡 준비 완료 시 세션 기록 + 프로필 화면에서 넘어온 인물 집중 자동 적용
+  const sessionRecordedFor = useRef<string | null>(null);
+  const appliedParamKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!snap.origin || !dig) return;
+    const first = snap.queue[0];
+    if (first?.isOrigin && sessionRecordedFor.current !== snap.origin.id) {
+      sessionRecordedFor.current = snap.origin.id;
+      profileTracker.startSession(songInputFromCard(first), snap.path);
+    }
+    if (paramPersonId) {
+      const pKey = `${dig}|${paramPersonId}`;
+      if (appliedParamKey.current !== pKey && deckRef.current) {
+        appliedParamKey.current = pKey;
+        const d = deckRef.current;
+        const role = paramPersonRole || "작곡";
+        if (paramPersonId.startsWith("gn:")) {
+          void d.digGenius({ name: paramPersonId.slice(3), roles: [role] }, snap.origin.title);
+        } else if (role === "가수" || paramPersonId.startsWith("sp-artist:") || paramPersonId.startsWith("sg:")) {
+          if (snap.people.some((p) => p.id === paramPersonId)) {
+            d.focus(paramPersonId);
+          } else if (first) {
+            const idx = (first.artistNames ?? []).findIndex((n) => n === paramPersonName);
+            void d.digSinger(first, idx >= 0 ? idx : 0, paramPersonName ?? undefined);
+          }
+        } else {
+          d.digPerson(
+            { personId: paramPersonId, name: paramPersonName || paramPersonId, role, roles: [role] },
+            snap.origin.title,
+          );
+        }
+      }
+    }
+  }, [snap.origin, snap.queue, snap.path, snap.people, dig, paramPersonId, paramPersonName, paramPersonRole]);
+
+  // 앞 카드 크레딧·Genius 도착 시 프로필 곡 크레딧 보강
+  const frontCard = snap.queue[0];
+  const frontEnrichKey = frontCard
+    ? `${frontCard.id}|${frontCard.credits?.length ?? -1}|${frontCard.genius ? (frontCard.genius.found ? frontCard.genius.people.length : 0) : -1}`
+    : "";
+  useEffect(() => {
+    if (frontCard) profileTracker.enrichSong(songInputFromCard(frontCard));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frontEnrichKey]);
+
+  // 집중 인물 변경 시 집중 횟수·유지 시간 기록
+  useEffect(() => {
+    if (!snap.focusId) {
+      profileTracker.setFocus(null);
+      return;
+    }
+    const fp = snap.people.find((p) => p.id === snap.focusId);
+    if (fp) profileTracker.setFocus({ id: fp.id, name: fp.name });
+  }, [snap.focusId, snap.people]);
+
+  // 디깅 경로 변경 시 세션 경로 갱신
+  useEffect(() => {
+    if (snap.path.length > 0) profileTracker.updatePath(snap.path);
+  }, [snap.path]);
 
   // 담은 곡에서 새 사람이 합류하면 잠깐 알림
   const joinedN = snap.joined?.n ?? 0;
@@ -189,7 +270,11 @@ export function SwipeApp() {
           return next;
         });
         d.keep();
-      } else d.skip();
+        profileTracker.keep(songInputFromCard(c), d.snapshot().path);
+      } else {
+        d.skip();
+        profileTracker.skip(songInputFromCard(c), d.snapshot().path);
+      }
       // 다음 카드를 같은 이벤트 처리 안에서 재생 (모바일 자동재생 제한)
       const next = d.snapshot().queue[0];
       if (soundOn.current && next) playCard(next);
@@ -264,7 +349,7 @@ export function SwipeApp() {
         >
           디비디깅
         </button>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <a
             href="#note"
             className="flex min-h-[44px] items-center rounded-full px-3 text-[14px] text-[#6E6E73] hover:text-black"
@@ -281,6 +366,7 @@ export function SwipeApp() {
           >
             목록 보기
           </button>
+          <AuthMenu currentPath="/" />
         </div>
       </header>
 
@@ -387,9 +473,20 @@ export function SwipeApp() {
                 onTap={toggle}
                 focusId={snap.focusId}
                 onFocus={(id) => focus(id)}
-                onDig={(p) => deckRef.current?.digPerson(p, card.title)}
-                onSinger={(i, name) => void deckRef.current?.digSinger(card, i, name)}
-                onGeniusDig={(g) => deckRef.current?.digGenius(g, card.title) ?? Promise.resolve(false)}
+                onDig={(p) => {
+                  profileTracker.dig({ id: p.personId, name: p.name, roles: p.roles });
+                  deckRef.current?.digPerson(p, card.title);
+                }}
+                onSinger={(i, name) => {
+                  const sid = card.artistIds?.[i] ?? `sg:${name}`;
+                  profileTracker.dig({ id: sid, name, roles: ["가수"] });
+                  void deckRef.current?.digSinger(card, i, name);
+                }}
+                onGeniusDig={async (g) => {
+                  profileTracker.dig({ id: `gn:${g.name}`, name: g.name, roles: g.roles });
+                  return (await deckRef.current?.digGenius(g, card.title)) ?? false;
+                }}
+                onOpenWidget={() => profileTracker.openWidget(songInputFromCard(card))}
               />
             )}
 

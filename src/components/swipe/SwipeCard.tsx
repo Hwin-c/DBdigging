@@ -157,7 +157,7 @@ function Reason({
 }
 
 /** YouTube 공식 임베드 (youtube-nocookie). 누를 때만 불러오고, 열면 미리듣기는 멈춘다 */
-function YouTubeEmbed({ id, title }: { id: string; title: string }) {
+function YouTubeEmbed({ id, title, onOpen }: { id: string; title: string; onOpen?: () => void }) {
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [id]);
   if (!open)
@@ -167,6 +167,7 @@ function YouTubeEmbed({ id, title }: { id: string; title: string }) {
         onClick={() => {
           player.stop();
           setOpen(true);
+          onOpen?.();
         }}
         className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-black px-4 text-[13px] font-semibold text-white"
       >
@@ -200,6 +201,7 @@ export function SwipeCard({
   onDig,
   onSinger,
   onGeniusDig,
+  onOpenWidget,
 }: {
   card: DeckCard;
   /** 시작 곡 소리 특성 */
@@ -220,6 +222,8 @@ export function SwipeCard({
   onSinger: (index: number, name: string) => void;
   /** Genius 칩: MusicBrainz 인물로 연결해 디깅. 연결 못 하면 false */
   onGeniusDig: (g: { name: string; roles: string[] }) => Promise<boolean>;
+  /** Spotify·YouTube 위젯을 열었을 때 (열린 횟수 기록용) */
+  onOpenWidget?: () => void;
 }) {
   const { drag, handlers } = useSwipe({ onSwipe, onTap });
   const playing = status === "playing";
@@ -283,6 +287,7 @@ export function SwipeCard({
   const [spotifyLoading, setSpotifyLoading] = useState(false);
   const openSpotify = async () => {
     player.stop(); // 기존 미리듣기는 멈춘다
+    if (!spotifyOpen) onOpenWidget?.();
     setSpotifyOpen(true);
     if (spotifyId !== undefined) return;
     setSpotifyLoading(true);
@@ -561,7 +566,7 @@ export function SwipeCard({
                   <Play className="h-3.5 w-3.5" /> Spotify로 듣기
                 </button>
               )}
-              {card.yt && <YouTubeEmbed id={card.yt} title={card.title} />}
+              {card.yt && <YouTubeEmbed id={card.yt} title={card.title} onOpen={onOpenWidget} />}
             </div>
             {spotifyOpen && (
               <div className="mt-2">

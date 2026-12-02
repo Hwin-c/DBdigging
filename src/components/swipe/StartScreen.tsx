@@ -11,6 +11,7 @@ import type { NoteItem } from "@/lib/note";
 import { Cover } from "./Cover";
 import type { ExampleSong } from "./examples";
 import { NotePeople } from "./NotePeople";
+import { MyFrequentSection } from "../profile/MyFrequentSection";
 
 /**
  * 흩어져 떠 있는 커버 자리 (화면 비율 %). 가운데 제목·검색 영역은 비워 둔다.
@@ -279,6 +280,7 @@ export function StartScreen({
             </div>
           </div>
         )}
+        {!showing && <MyFrequentSection onStartSong={onStart} />}
         {!showing && <NotePeople note={note} onStart={onStart} />}
       </section>
 
