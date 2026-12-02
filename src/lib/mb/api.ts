@@ -894,3 +894,29 @@ export async function getEnglishAliases(
   latin.sort((a, b) => Number(b.locale === "en") - Number(a.locale === "en") || Number(!!b.primary) - Number(!!a.primary));
   return [...new Set(latin.map((a) => a.name))];
 }
+
+/**
+ * 가수 MBID의 MusicBrainz 이름·별칭 목록 (예: OH MY GIRL → 오마이걸, オーマイガール 등).
+ * 미리듣기·위젯 제목 검색에서 가수 일치 확인용으로만 필요할 때 부른다 (7일 캐시, 1.1초 간격 준수).
+ */
+export async function getArtistAliases(artistIds: string[], opts?: RunOptions): Promise<string[]> {
+  const uniq = [...new Set(artistIds.filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(id)))].slice(0, 2);
+  const out: string[] = [];
+  for (const id of uniq) {
+    const ck = `aa:${id}`;
+    const hit = derived.get<string[]>(ck);
+    if (hit) {
+      out.push(...hit);
+      continue;
+    }
+    try {
+      const a = await mbGet<MbArtistLookup & MbAliasLookup>(`artist/${id}`, { inc: "aliases" }, opts);
+      const names = [...new Set([a.name, a["sort-name"], ...(a.aliases ?? []).map((x) => x.name)].filter(Boolean))];
+      derived.set(ck, names);
+      out.push(...names);
+    } catch {
+      /* 별칭 조회 실패는 기존 이름 비교만 사용 */
+    }
+  }
+  return [...new Set(out)];
+}

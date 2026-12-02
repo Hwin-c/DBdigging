@@ -1,4 +1,4 @@
-import { baseTitle, matchesRecording } from "./filters";
+import { artistMatches, baseTitle, matchesRecording } from "./filters";
 import { normalizeTitle } from "./mb/api";
 
 /** 찾는 녹음: 결과의 버전 표기·길이를 이것과 비교한다 */
@@ -102,7 +102,7 @@ async function fromDeezerFull(
   };
 }
 
-interface ItunesResult {
+export interface ItunesResult {
   trackName?: string;
   artistName?: string;
   previewUrl?: string;
@@ -120,8 +120,6 @@ async function itunesSearch(term: string, country: string): Promise<ItunesResult
   return j.results ?? [];
 }
 
-const loose = (s: string) => s.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
-
 /**
  * 검색·비교에 쓸 제목들. "라차타 (LA chA TA)"처럼 "한글 (영문)" 형식이면 원제목과 괄호 안 제목, 괄호 앞 제목 모두.
  * 괄호 안이 버전 표기(Live, Remix 등)이거나 글자가 없으면 원제목만.
@@ -137,10 +135,18 @@ export function titleVariants(title: string): string[] {
   return [...new Set(out.filter((t) => normalizeTitle(t)))];
 }
 
-function itunesScore(r: ItunesResult, titles: string[], artist: string, want: WantRecording): number {
+/** 제목·버전·길이·가수가 모두 맞을 때만 채택(가수가 다르면 -1로 버림) */
+export function itunesScore(
+  r: ItunesResult,
+  titles: string[],
+  artist: string,
+  want: WantRecording,
+  artistAliases: string[] = [],
+): number {
   if (!r.previewUrl || !r.trackName) return -1;
   // 원곡에 없는 Inst.·Karaoke·언어 버전 등이 붙었거나, 원곡의 버전 표기가 없거나, 길이가 다르면 버린다
   if (!matchesRecording(want, { title: r.trackName, lengthMs: r.trackTimeMillis })) return -1;
+  if (!artistMatches(r.artistName ?? "", artist, artistAliases)) return -1;
   const got = baseKey(r.trackName);
   let s = -1;
   for (const title of titles) {
@@ -150,11 +156,20 @@ function itunesScore(r: ItunesResult, titles: string[], artist: string, want: Wa
     else if (wantKey && got && (got.includes(wantKey) || wantKey.includes(got))) t = 1;
     s = Math.max(s, t);
   }
-  if (s < 0) return -1;
-  const a = loose(artist);
-  const ga = loose(r.artistName ?? "");
-  if (a && ga && (ga.includes(a) || a.includes(ga))) s += 2;
   return s;
+}
+
+export function pickItunesResult(
+  results: ItunesResult[],
+  titles: string[],
+  artist: string,
+  want: WantRecording,
+  artistAliases: string[] = [],
+): ItunesResult | undefined {
+  return results
+    .map((r) => ({ r, s: itunesScore(r, titles, artist, want, artistAliases) }))
+    .filter((x) => x.s >= 0)
+    .sort((a, b) => b.s - a.s)[0]?.r;
 }
 
 /** iTunes artwork는 100px 주소의 크기 표기를 바꿔 600px로 받는다 */
@@ -162,30 +177,46 @@ function itunesCover(url?: string): string | undefined {
   return url ? url.replace(/\/\d+x\d+bb\.(jpg|png)$/, "/600x600bb.$1") : undefined;
 }
 
-/** KR → US 순서. 제목이 맞고 미리듣기가 있는 결과 중 가수까지 맞는 것을 고른다 */
-async function fromItunes(title: string, artist: string, want: WantRecording): Promise<PreviewResult | null> {
+/** KR → US 순서. 제목·버전·길이·가수가 모두 맞고 미리듣기가 있는 결과만 고른다 */
+async function fromItunes(
+  title: string,
+  artist: string,
+  want: WantRecording,
+  getAliases?: () => Promise<string[]>,
+): Promise<PreviewResult | null> {
   const titles = titleVariants(title);
+  let aliasesLoaded = false;
+  let aliases: string[] = [];
+  const loadAliases = async () => {
+    if (!aliasesLoaded && getAliases) {
+      aliasesLoaded = true;
+      aliases = await getAliases().catch(() => []);
+    }
+    return aliases;
+  };
   for (const country of ["KR", "US"]) {
     // 원제목으로 먼저, 결과가 없거나 맞는 곡이 없으면 괄호 안·앞 제목으로도 (점수 비교는 모든 제목 허용)
     for (const t of titles) {
       const results = await itunesSearch(`${t} ${artist}`.trim(), country);
-      const best = results
-        .map((r) => ({ r, s: itunesScore(r, titles, artist, want) }))
-        .filter((x) => x.s >= 0)
-        .sort((a, b) => b.s - a.s)[0];
+      let best = pickItunesResult(results, titles, artist, want, aliases);
+      // 제목이 맞는 후보가 있었지만 가수 표기(한영·별칭) 때문에 걸러졌을 때만 MusicBrainz 가수 별칭 조회 후 재판정
+      if (!best && !aliasesLoaded && getAliases && results.some((r) => r.previewUrl && r.trackName)) {
+        const loaded = await loadAliases();
+        if (loaded.length) best = pickItunesResult(results, titles, artist, want, loaded);
+      }
       if (best)
         return {
           source: "itunes",
-          url: best.r.previewUrl!,
-          link: best.r.trackViewUrl ?? "",
-          cover: itunesCover(best.r.artworkUrl100),
+          url: best.previewUrl!,
+          link: best.trackViewUrl ?? "",
+          cover: itunesCover(best.artworkUrl100),
         };
     }
   }
   return null;
 }
 
-interface DeezerSearchTrack {
+export interface DeezerSearchTrack {
   id?: number;
   title?: string;
   title_short?: string;
@@ -198,21 +229,34 @@ interface DeezerSearchTrack {
   album?: { cover_medium?: string; cover_big?: string };
 }
 
-/** Deezer 검색(JSONP). 제목·가수가 맞고 미리듣기가 있는 곡만. 가수·곡 지정 검색 → 일반 검색 순 */
-async function fromDeezerSearch(title: string, artist: string, want: WantRecording): Promise<PreviewResult | null> {
+export function pickDeezerSearchResult(
+  tracks: DeezerSearchTrack[],
+  title: string,
+  artist: string,
+  want: WantRecording,
+  artistAliases: string[] = [],
+): DeezerSearchTrack | undefined {
   const wants = titleVariants(title).map((t) => baseKey(t));
-  const a = loose(artist);
+  return tracks.find((x) => {
+    if (!x.preview) return false;
+    if (!matchesRecording(want, { title: deezerFullTitle(x), lengthMs: x.duration ? x.duration * 1000 : null })) return false;
+    const got = baseKey(x.title_short || x.title || "");
+    if (!got || !wants.includes(got)) return false;
+    return artistMatches(x.artist?.name ?? "", artist, artistAliases);
+  });
+}
+
+/** Deezer 검색(JSONP). 제목·가수가 맞고 미리듣기가 있는 곡만. 가수·곡 지정 검색 → 일반 검색 순 */
+async function fromDeezerSearch(
+  title: string,
+  artist: string,
+  want: WantRecording,
+  artistAliases: string[] = [],
+): Promise<PreviewResult | null> {
   const queries = [`artist:"${artist}" track:"${title}"`, `${title} ${artist}`];
   for (const q of queries) {
     const r = await jsonp<{ data?: DeezerSearchTrack[] }>(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=5`);
-    const hit = (r.data ?? []).find((x) => {
-      if (!x.preview) return false;
-      if (!matchesRecording(want, { title: deezerFullTitle(x), lengthMs: x.duration ? x.duration * 1000 : null })) return false;
-      const got = baseKey(x.title_short || x.title || "");
-      if (!got || !wants.includes(got)) return false;
-      const ga = loose(x.artist?.name ?? "");
-      return !!ga && !!a && (ga.includes(a) || a.includes(ga));
-    });
+    const hit = pickDeezerSearchResult(r.data ?? [], title, artist, want, artistAliases);
     if (hit)
       return {
         source: "deezer",
@@ -252,11 +296,23 @@ export async function findMedia(opts: {
   quick?: boolean;
   /** 영문 별칭 제목 (필요할 때만 불린다) */
   aliases?: () => Promise<string[]>;
+  /** 가수 별칭 (MusicBrainz artist aliases 등. 필요할 때만 불린다) */
+  artistAliases?: string[] | (() => Promise<string[]>);
 }): Promise<MediaResult> {
   let cover: string | undefined;
   // 결과는 이 녹음과 버전 표기·길이가 같은 것만 (표지도 마찬가지)
   const want: WantRecording = { title: opts.title, lengthMs: opts.lengthMs, disambiguation: opts.disambiguation };
   const done = (p: PreviewResult): MediaResult => ({ preview: p, cover: p.cover ?? cover });
+  let cachedArtistAliases: string[] | null = Array.isArray(opts.artistAliases) ? opts.artistAliases : null;
+  const getArtistAliasList = async (): Promise<string[]> => {
+    if (cachedArtistAliases) return cachedArtistAliases;
+    if (typeof opts.artistAliases === "function") {
+      cachedArtistAliases = await opts.artistAliases().catch(() => []);
+      return cachedArtistAliases;
+    }
+    cachedArtistAliases = [];
+    return cachedArtistAliases;
+  };
   const isrcs = [...new Set([...(opts.isrcs ?? []), ...(opts.isrc ? [opts.isrc] : [])])].slice(0, ISRC_TRIES);
   // ISRC로 확인한 같은 녹음의 다른 언어 제목 (2026-11-30 점검: 싫은 날·밤편지는 iTunes에 영어 제목으로만 있음)
   const isrcTitles: string[] = [];
@@ -273,7 +329,7 @@ export async function findMedia(opts: {
   if (opts.quick) return { preview: null, cover };
   for (const t of [opts.title, ...new Set(isrcTitles)]) {
     try {
-      const it = await fromItunes(t, opts.artist, want);
+      const it = await fromItunes(t, opts.artist, want, getArtistAliasList);
       if (it) return done(it);
     } catch {
       /* 다음 제목·단계로 */
@@ -288,16 +344,17 @@ export async function findMedia(opts: {
     }
     for (const n of names) {
       try {
-        const it = await fromItunes(n, opts.artist, want);
+        const it = await fromItunes(n, opts.artist, want, getArtistAliasList);
         if (it) return done(it);
       } catch {
         /* 다음 별칭 */
       }
     }
   }
+  const resolvedArtistAliases = await getArtistAliasList();
   for (const t of [...new Set([opts.title, ...isrcTitles, ...names])]) {
     try {
-      const dz = await fromDeezerSearch(t, opts.artist, want);
+      const dz = await fromDeezerSearch(t, opts.artist, want, resolvedArtistAliases);
       if (dz) return done(dz);
     } catch {
       /* 다음 후보 */

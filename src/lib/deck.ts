@@ -4,6 +4,7 @@ import { isBackingTrack, isMedleyTitle, isNonSong, isUnreleased, isVersionRecord
 import {
   findIsrcFallback,
   findRecordingByIsrc,
+  getArtistAliases,
   getArtistCredits,
   getEnglishAliases,
   getRecording,
@@ -372,10 +373,15 @@ export function simLevel(base: AudioFeatures, f: AudioFeatures): SimLevel {
   return s >= SOUND.SIM_VERY ? "매우 비슷" : s >= SOUND.SIM_SIMILAR ? "비슷" : "다른 분위기";
 }
 
-/** 받침 있으면 "이", 없으면 "가" (한글이 아니면 "가") */
+/** 받침 있으면 "이", 없으면 "가" (영문 끝 자음 l·m·n·r·b·g·k·p·t·d 등도 한국어 발음 관례상 "이") */
 export function josaIga(word: string): string {
-  const code = word.charCodeAt(word.length - 1) - 0xac00;
-  return code >= 0 && code < 11172 && code % 28 !== 0 ? "이" : "가";
+  const t = word.trim();
+  if (!t) return "가";
+  const last = t.charCodeAt(t.length - 1);
+  const code = last - 0xac00;
+  if (code >= 0 && code < 11172) return code % 28 !== 0 ? "이" : "가";
+  if (/[lmnrbdgkpt]$/i.test(t) && !/(?:le|me|ne|re|be|de|ge|ke|pe|te)$/i.test(t)) return "이";
+  return "가";
 }
 
 /**
@@ -685,6 +691,8 @@ type PreviewTarget = {
   artist: string;
   workId?: string;
   lengthMs?: number | null;
+  artistNames?: string[];
+  artistIds?: string[];
 };
 
 interface PersonState {
@@ -2092,6 +2100,14 @@ export class Deck {
         lengthMs: c.lengthMs,
         // 영문 별칭은 앞쪽 카드에서 다른 방법이 모두 실패했을 때만 (MusicBrainz 1회, 캐시. Spotify 카드는 건너뜀)
         aliases: isSpotifyCardId(c.id) ? undefined : () => getEnglishAliases({ workId: c.workId, recordingId: c.id }, { low: true }),
+        // 가수 별칭: artistNames + 필요 시 MusicBrainz artist aliases (한영 표기 검증용)
+        artistAliases: async () => {
+          const base = [...(c.artistNames ?? [])];
+          if (!isSpotifyCardId(c.id) && c.artistIds?.length) {
+            base.push(...(await getArtistAliases(c.artistIds, { low: true })));
+          }
+          return [...new Set(base)];
+        },
       })
         .catch((): MediaResult => ({ preview: null }))
         .then((m) => {

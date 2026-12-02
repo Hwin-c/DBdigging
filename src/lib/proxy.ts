@@ -4,6 +4,7 @@
  * - 크레딧 결과는 TwoLevelCache(메모리 + localStorage 7일)에 저장한다
  */
 import { TwoLevelCache } from "./cache";
+import { artistMatches, baseTitle } from "./filters";
 
 export const PROXY_BASE = "https://dbdigging-proxy.vercel.app";
 /** 이보다 늦으면 실패로 보고 대체 경로로 */
@@ -85,27 +86,48 @@ export async function spotifyArtistTracks(artistName: string, pages = 2): Promis
 
 export const spotifyTrackUrl = (id: string) => `https://open.spotify.com/track/${id}`;
 
-const normLoose = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[\s\p{P}\p{S}]+/gu, "");
+const normTitleKey = (s: string) => baseTitle(s).toLowerCase().normalize("NFKC").replace(/[\s\p{P}\p{S}]+/gu, "");
+
+/** Spotify 제목·가수 검색 결과 중 가수(정규화·별칭·한영)와 제목이 모두 맞는 곡만 고른다 */
+export function pickSpotifyWidgetTrack(
+  items: SpotifyTrack[],
+  want: { title: string; artist: string; artistAliases?: string[] },
+): SpotifyTrack | null {
+  const wantTitle = normTitleKey(want.title);
+  for (const t of items) {
+    const artistOk = t.artists.some(
+      (a) =>
+        artistMatches(a.name, want.artist, want.artistAliases) ||
+        (!!a.nameEn && artistMatches(a.nameEn, want.artist, want.artistAliases)),
+    );
+    if (!artistOk) continue;
+    const gotTitle = normTitleKey(t.name);
+    if (!wantTitle || !gotTitle || gotTitle === wantTitle || gotTitle.includes(wantTitle) || wantTitle.includes(gotTitle)) {
+      return t;
+    }
+  }
+  return null;
+}
 
 /**
- * Spotify 위젯용 곡 ID: ISRC가 있으면 isrc:검색 1건, 없으면 "제목 가수" 검색 1위가 가수 일치할 때만.
+ * Spotify 위젯용 곡 ID: ISRC가 있으면 isrc:검색 1건, 없으면 "제목 가수" 검색 결과 중 가수·제목이 모두 일치할 때만.
  * "Spotify로 듣기"를 누를 때만 부른다
  */
-export async function spotifyTrackFor(c: { isrc?: string; title: string; artist: string }): Promise<string | null> {
+export async function spotifyTrackFor(c: {
+  isrc?: string;
+  title: string;
+  artist: string;
+  artistAliases?: string[];
+}): Promise<string | null> {
   if (c.isrc) {
     proxyStats.search++;
     const j = await proxyGet<{ items?: SpotifyTrack[] }>("/api/search", { q: `isrc:${c.isrc}`, limit: "1" });
     if (j.items?.[0]) return j.items[0].id;
   }
   proxyStats.search++;
-  const j = await proxyGet<{ items?: SpotifyTrack[] }>("/api/search", { q: `${c.title} ${c.artist}`, limit: "1" });
-  const top = j.items?.[0];
-  const want = normLoose(c.artist);
-  const ok = top?.artists.some((a) => {
-    const n = normLoose(a.name);
-    return !!n && !!want && (n.includes(want) || want.includes(n));
-  });
-  return ok && top ? top.id : null;
+  const j = await proxyGet<{ items?: SpotifyTrack[] }>("/api/search", { q: `${c.title} ${c.artist}`, lang: "ko", limit: "5" });
+  const hit = pickSpotifyWidgetTrack(j.items ?? [], c);
+  return hit ? hit.id : null;
 }
 
 /* ───────── 크레딧 (Genius) ───────── */
@@ -180,4 +202,31 @@ export function fetchPersonImage(opts: { name: string; geniusId?: number | null 
     personImgInflight.set(key, p);
   }
   return p;
+}
+
+/* ───────── 요즘 많이 듣는 곡 (Apple Music 한국 RSS) ───────── */
+
+export interface PopularSong {
+  id: string;
+  title: string;
+  artist: string;
+  cover: string | null;
+  appleUrl: string | null;
+}
+
+export interface PopularResponse {
+  title: string;
+  updated: string;
+  items: PopularSong[];
+}
+
+let popularMem: { data: PopularResponse; at: number } | null = null;
+const POPULAR_TTL_MS = 6 * 60 * 60 * 1000;
+
+/** 중계 서버 /api/popular 조회 (메모리 6시간 캐시, 실패 시 ProxyError) */
+export async function fetchPopularSongs(): Promise<PopularResponse> {
+  if (popularMem && Date.now() - popularMem.at < POPULAR_TTL_MS) return popularMem.data;
+  const data = await proxyGet<PopularResponse>("/api/popular", {});
+  popularMem = { data, at: Date.now() };
+  return data;
 }

@@ -211,3 +211,131 @@ export function artistChips(text: string, opts: { credits?: string[]; count?: nu
   const parts = text.split(ARTIST_JOIN).map((s) => s.trim()).filter(Boolean);
   return parts.length === n ? parts : [text.trim()];
 }
+
+/* ───────────── 가수 이름 일치 (미리듣기·표지·위젯 제목 검색 검증) ───────────── */
+
+const normArtistLoose = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[\s\p{P}\p{S}]+/gu, "");
+
+const CHO = ["g", "kk", "n", "d", "tt", "l", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t", "p", "h"];
+const JUNG = [
+  "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo",
+  "u", "wo", "we", "wi", "yu", "eu", "ui", "i",
+];
+const JONG = [
+  "", "k", "k", "k", "n", "n", "n", "t", "l", "l", "l", "l", "l", "l", "l", "l",
+  "m", "p", "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t",
+];
+
+function hangulToLatin(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    const code = ch.charCodeAt(0) - 0xac00;
+    if (code >= 0 && code < 11172) {
+      const cho = Math.floor(code / 588);
+      const jung = Math.floor((code % 588) / 28);
+      const jong = code % 28;
+      out += CHO[cho] + JUNG[jung] + JONG[jong];
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function phoneticKey(s: string): string {
+  return hangulToLatin(s)
+    .toLowerCase()
+    .normalize("NFKC")
+    .replace(/[^a-z0-9]/g, "")
+    .replace(/ph/g, "p")
+    .replace(/th/g, "t")
+    .replace(/ck|q|c/g, "k")
+    .replace(/f/g, "p")
+    .replace(/v/g, "b")
+    .replace(/z/g, "j")
+    .replace(/r/g, "l")
+    .replace(/w/g, "u")
+    .replace(/oh/g, "o")
+    .replace(/eu/g, "u")
+    .replace(/eo|ae|oe/g, "e")
+    .replace(/ui|ee|ea|y/g, "i")
+    .replace(/oo|ou/g, "u")
+    .replace(/h/g, "")
+    .replace(/([a-z])\1+/g, "$1");
+}
+
+function editDist(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const tmp = dp[j];
+      dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j], dp[j - 1]);
+      prev = tmp;
+    }
+  }
+  return dp[n];
+}
+
+function artistTokenVariants(text: string): string[] {
+  const out: string[] = [];
+  const push = (s: string) => {
+    const t = s.trim();
+    if (t) out.push(t);
+  };
+  push(text);
+  for (const part of text.split(ARTIST_JOIN)) {
+    push(part);
+    const m = part.match(/^(.*?)\s*[([]\s*([^)\]]+?)\s*[)\]]\s*$/);
+    if (m) {
+      push(m[1]);
+      push(m[2]);
+    }
+  }
+  return [...new Set(out)];
+}
+
+const hasHangul = (s: string) => /[\uac00-\ud7a3]/.test(s);
+const hasLatin = (s: string) => /[a-z]/i.test(s);
+
+function crossScriptArtistMatch(a: string, b: string): boolean {
+  const cross = (hasHangul(a) && hasLatin(b) && !hasHangul(b)) || (hasHangul(b) && hasLatin(a) && !hasHangul(a));
+  if (!cross) return false;
+  const pa = phoneticKey(a);
+  const pb = phoneticKey(b);
+  if (pa.length < 3 || pb.length < 3) return false;
+  if (pa === pb) return true;
+  const ca = pa.replace(/[aeiou]/g, "");
+  const cb = pb.replace(/[aeiou]/g, "");
+  if (ca.length >= 3 && ca === cb) {
+    return editDist(pa, pb) <= Math.ceil(Math.max(pa.length, pb.length) * 0.35);
+  }
+  return false;
+}
+
+/**
+ * 제목·가수 검색 결과(iTunes, Deezer 검색, Spotify 위젯)의 가수가 찾는 가수와 일치하는지.
+ * - 정규화 이름 완전 일치 (공백·문장부호·대소문자 무시, 다중 가수·괄호 별칭 분리)
+ * - MusicBrainz 별칭 목록(wantAliases)과 일치
+ * - 한글 ↔ 영문 외래어 표기(오마이걸 ↔ OH MY GIRL, 코요태 ↔ KOYOTE 등) 일치
+ */
+export function artistMatches(gotArtist: string, wantArtist: string, wantAliases: string[] = []): boolean {
+  const gotRaw = artistTokenVariants(gotArtist);
+  const wantRaw = [...artistTokenVariants(wantArtist), ...wantAliases.flatMap(artistTokenVariants)];
+  const gotNorm = new Set(gotRaw.map(normArtistLoose).filter(Boolean));
+  const wantNorm = new Set(wantRaw.map(normArtistLoose).filter(Boolean));
+  if (!gotNorm.size || !wantNorm.size) return false;
+
+  for (const g of gotNorm) {
+    if (wantNorm.has(g)) return true;
+  }
+  for (const g of gotRaw) {
+    for (const w of wantRaw) {
+      if (crossScriptArtistMatch(g, w)) return true;
+    }
+  }
+  return false;
+}
