@@ -112,17 +112,25 @@ export function isGeniusDefaultImage(url: string | null | undefined): boolean {
   return /assets\.genius\.com\/images\/default_|\/default_(?:avatar|cover_image|banner)/i.test(url);
 }
 
-/** Genius 인물 사진 조회: geniusId가 있으면 /artists/{id}, 없으면 /search 결과의 primary_artist 중 이름 정확 일치만 */
-export async function getGeniusPersonImage(opts: {
+export interface GeniusPersonInfo {
+  image: string | null;
+  geniusUrl: string | null;
+}
+
+/** Genius 인물 사진·주소 조회: geniusId가 있으면 /artists/{id}, 없으면 /search 결과의 primary_artist 중 이름 정확 일치만 */
+export async function getGeniusPersonInfo(opts: {
   geniusId?: number | null;
   name?: string;
   exactMatch: (a: string, b: string) => boolean;
-}): Promise<string | null> {
+}): Promise<GeniusPersonInfo> {
   if (opts.geniusId && opts.geniusId > 0) {
     try {
       const d = await genius<{ response?: { artist?: GArtist } }>(`/artists/${opts.geniusId}?text_format=plain`);
-      const img = d.response?.artist?.image_url ?? null;
-      if (img && !isGeniusDefaultImage(img)) return img;
+      const art = d.response?.artist;
+      if (art) {
+        const img = art.image_url && !isGeniusDefaultImage(art.image_url) ? art.image_url : null;
+        return { image: img, geniusUrl: art.url ?? null };
+      }
     } catch (e) {
       if (e instanceof UpstreamError && e.status === 404) {
         /* 없는 ID면 이름 경로로 진행 */
@@ -132,14 +140,23 @@ export async function getGeniusPersonImage(opts: {
     }
   }
   const q = (opts.name ?? "").trim();
-  if (!q) return null;
+  if (!q) return { image: null, geniusUrl: null };
   const s = await genius<{ response?: { hits?: GHit[] } }>(`/search?q=${encodeURIComponent(q)}`);
   for (const h of s.response?.hits ?? []) {
     const pa = h.result?.primary_artist;
     if (!pa?.name) continue;
-    if (opts.exactMatch(pa.name, q) && pa.image_url && !isGeniusDefaultImage(pa.image_url)) {
-      return pa.image_url;
+    if (opts.exactMatch(pa.name, q)) {
+      const img = pa.image_url && !isGeniusDefaultImage(pa.image_url) ? pa.image_url : null;
+      return { image: img, geniusUrl: pa.url ?? null };
     }
   }
-  return null;
+  return { image: null, geniusUrl: null };
+}
+
+export async function getGeniusPersonImage(opts: {
+  geniusId?: number | null;
+  name?: string;
+  exactMatch: (a: string, b: string) => boolean;
+}): Promise<string | null> {
+  return (await getGeniusPersonInfo(opts)).image;
 }

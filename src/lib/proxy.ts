@@ -175,9 +175,12 @@ export function geniusCredits(c: { title: string; artist: string; isrc?: string 
 export interface PersonImageResult {
   image: string | null;
   source: "genius" | "spotify" | null;
+  spotifyId?: string | null;
+  spotifyUrl?: string | null;
+  geniusUrl?: string | null;
 }
 
-const personImgCache = new TwoLevelCache("pi:"); // 기본 TTL 7일
+const personImgCache = new TwoLevelCache("pi2:"); // 기본 TTL 7일 (spotifyUrl·geniusUrl 포함)
 const personImgInflight = new Map<string, Promise<PersonImageResult>>();
 
 /** 인물 사진 조회 (/api/person). 성공 결과(없음 포함)는 7일 캐시, 중계 서버 오류는 저장하지 않는다 */

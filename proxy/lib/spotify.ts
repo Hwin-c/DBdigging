@@ -75,7 +75,14 @@ export async function searchTracks(q: string, limit: number, lang?: string, offs
 interface SpArtistItem {
   id: string;
   name: string;
+  external_urls?: { spotify?: string };
   images?: Array<{ url: string; width?: number; height?: number }>;
+}
+
+export interface SpotifyArtistInfo {
+  image: string | null;
+  spotifyId: string | null;
+  spotifyUrl: string | null;
 }
 
 function pickArtistImage(images: SpArtistItem["images"]): string | null {
@@ -97,13 +104,13 @@ async function searchArtistsRaw(q: string, limit: number, lang?: string): Promis
   return j.artists?.items ?? [];
 }
 
-/** Spotify type=artist 검색: 이름(한국어·영어 표기)이 정확히 일치하는 아티스트의 이미지만 돌려준다 */
-export async function findSpotifyArtistImage(
+/** Spotify type=artist 검색: 이름(한국어·영어 표기)이 정확히 일치하는 아티스트의 이미지·ID·프로필 주소를 돌려준다 */
+export async function findSpotifyArtistInfo(
   name: string,
   exactMatch: (a: string, b: string) => boolean,
-): Promise<string | null> {
+): Promise<SpotifyArtistInfo> {
   const q = name.trim();
-  if (!q) return null;
+  if (!q) return { image: null, spotifyId: null, spotifyUrl: null };
   const [koItems, enItems] = await Promise.all([
     searchArtistsRaw(q, 5, "ko"),
     searchArtistsRaw(q, 5).catch(() => [] as SpArtistItem[]),
@@ -112,9 +119,19 @@ export async function findSpotifyArtistImage(
   for (const a of [...koItems, ...enItems]) {
     const enName = enById.get(a.id)?.name;
     if (exactMatch(a.name, q) || (enName && exactMatch(enName, q))) {
-      const img = pickArtistImage(a.images);
-      if (img) return img;
+      return {
+        image: pickArtistImage(a.images),
+        spotifyId: a.id,
+        spotifyUrl: a.external_urls?.spotify ?? `https://open.spotify.com/artist/${a.id}`,
+      };
     }
   }
-  return null;
+  return { image: null, spotifyId: null, spotifyUrl: null };
+}
+
+export async function findSpotifyArtistImage(
+  name: string,
+  exactMatch: (a: string, b: string) => boolean,
+): Promise<string | null> {
+  return (await findSpotifyArtistInfo(name, exactMatch)).image;
 }
