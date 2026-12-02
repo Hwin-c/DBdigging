@@ -34,10 +34,12 @@ function Sleeve({
   card,
   playing,
   drag,
+  rightLabel,
 }: {
   card: DeckCard;
   playing: boolean;
   drag: DragState;
+  rightLabel: string;
 }) {
   const intent = dragIntent(drag);
   return (
@@ -81,7 +83,7 @@ function Sleeve({
             intent === "right" ? "bg-black text-white" : "bg-white text-black ring-1 ring-black",
           )}
         >
-          {HINT[intent]}
+          {intent === "right" ? rightLabel : HINT.left}
         </div>
       )}
     </div>
@@ -211,6 +213,7 @@ export function SwipeCard({
   onSinger,
   onGeniusDig,
   onOpenWidget,
+  keptLikes = 0,
 }: {
   card: DeckCard;
   /** 시작 곡 소리 특성 */
@@ -233,6 +236,8 @@ export function SwipeCard({
   onGeniusDig: (g: { name: string; roles: string[] }) => Promise<boolean>;
   /** Spotify·YouTube 위젯을 열었을 때 (열린 횟수 기록용) */
   onOpenWidget?: () => void;
+  /** 이미 담은 곡이면 현재 좋아요 수(>=1), 안 담은 곡이면 0 */
+  keptLikes?: number;
 }) {
   const { drag, handlers } = useSwipe({ onSwipe, onTap });
   const playing = status === "playing";
@@ -341,21 +346,30 @@ export function SwipeCard({
     >
       {/* 스와이프는 커버 영역에서 좌우만: pan-y로 세로 스크롤은 브라우저가 처리 */}
       <div {...handlers} className="cursor-grab touch-pan-y select-none active:cursor-grabbing">
-        <Sleeve card={card} playing={playing} drag={drag} />
+        <Sleeve card={card} playing={playing} drag={drag} rightLabel={keptLikes > 0 ? "더 좋아요" : HINT.right} />
       </div>
 
       <div className="mx-auto mt-5 w-full max-w-[340px] md:mt-7 md:w-[78%]">
-        {card.isOrigin ? (
-          <p className="mb-1 text-[12px] font-semibold tracking-[-0.01em] text-[#6E6E73]">시작 곡</p>
-        ) : (
-          <ReasonLine
-            vias={card.via}
-            baseTitle={baseTitle}
-            contrast={card.contrast}
-            focusId={focusId}
-            onFocus={onFocus}
-          />
-        )}
+        <div className="mb-1.5 flex flex-wrap items-center gap-2">
+          {card.isOrigin ? (
+            <p className="text-[12px] font-semibold tracking-[-0.01em] text-[#6E6E73]">시작 곡</p>
+          ) : (
+            <div className="min-w-0 flex-1">
+              <ReasonLine
+                vias={card.via}
+                baseTitle={baseTitle}
+                contrast={card.contrast}
+                focusId={focusId}
+                onFocus={onFocus}
+              />
+            </div>
+          )}
+          {keptLikes > 0 && (
+            <span className="inline-flex items-center rounded-full border border-black bg-[#FAFAFB] px-2.5 py-0.5 text-[12px] font-semibold text-black tabular-nums">
+              담은 곡 · 좋아요 {keptLikes}
+            </span>
+          )}
+        </div>
 
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">

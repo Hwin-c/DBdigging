@@ -18,7 +18,8 @@ import {
 } from "firebase/firestore";
 import type { PathStep } from "../deck";
 import { getFirebaseAuth, getFirebaseDb } from "../firebase";
-import { loadNote } from "../note";
+import { loadNote, loadShowKeptSetting, saveShowKeptSetting } from "../note";
+import { player } from "../preview";
 import {
   LEGACY_NOTE_MERGE_ID,
   emptyProfileState,
@@ -30,6 +31,7 @@ import {
   recordPersonAction,
   recordPersonImage,
   recordPlaySong,
+  recordProfileSettings,
   recordSessionPath,
   recordSkipSong,
   recordSongEnrich,
@@ -90,11 +92,16 @@ interface PersonDelta {
   geniusId?: number;
   hasImageUpdate?: boolean;
   image?: string | null;
+  hasLinksUpdate?: boolean;
+  spotifyId?: string | null;
+  spotifyUrl?: string | null;
+  geniusUrl?: string | null;
 }
 
 interface PendingBatch {
   userTouch: boolean;
   isNewUserDoc: boolean;
+  hasSettingsUpdate: boolean;
   dSongsSeen: number;
   dKept: number;
   dPlayMs: number;
@@ -108,6 +115,7 @@ function emptyPending(): PendingBatch {
   return {
     userTouch: false,
     isNewUserDoc: false,
+    hasSettingsUpdate: false,
     dSongsSeen: 0,
     dKept: 0,
     dPlayMs: 0,
@@ -121,15 +129,17 @@ function emptyPending(): PendingBatch {
 function loadAnonState(): ProfileState {
   if (typeof window === "undefined") return emptyProfileState("ssr", 0);
   try {
+    const showKept = loadShowKeptSetting();
     const raw = localStorage.getItem(ANON_STORAGE_KEY);
-    if (!raw) return emptyProfileState();
+    if (!raw) return { ...emptyProfileState(), settings: { showKeptInDig: showKept } };
     const parsed = JSON.parse(raw) as Partial<ProfileState>;
-    if (!parsed || typeof parsed !== "object") return emptyProfileState();
+    if (!parsed || typeof parsed !== "object") return { ...emptyProfileState(), settings: { showKeptInDig: showKept } };
     return recomputeDerived({
       mergeId: typeof parsed.mergeId === "string" && parsed.mergeId ? parsed.mergeId : makeMergeId(),
       createdAt: typeof parsed.createdAt === "number" ? parsed.createdAt : Date.now(),
       lastSeenAt: typeof parsed.lastSeenAt === "number" ? parsed.lastSeenAt : Date.now(),
       totals: parsed.totals ?? { songsSeen: 0, kept: 0, playMs: 0, sessions: 0 },
+      settings: { showKeptInDig: parsed.settings?.showKeptInDig ?? showKept },
       songs: parsed.songs ?? {},
       people: parsed.people ?? {},
       sessions: parsed.sessions ?? {},
@@ -170,6 +180,7 @@ function loadUserCache(uid: string): ProfileState | null {
       createdAt: typeof parsed.createdAt === "number" ? parsed.createdAt : Date.now(),
       lastSeenAt: typeof parsed.lastSeenAt === "number" ? parsed.lastSeenAt : Date.now(),
       totals: parsed.totals ?? { songsSeen: 0, kept: 0, playMs: 0, sessions: 0 },
+      settings: parsed.settings ?? { showKeptInDig: loadShowKeptSetting() },
       songs: parsed.songs ?? {},
       people: parsed.people ?? {},
       sessions: parsed.sessions ?? {},
@@ -252,6 +263,9 @@ function hasPendingWork(p: PendingBatch): boolean {
 /** 변경 전·후 ProfileState 차이를 Firestore increment 묶음 대기열에 누적 */
 function recordStateDiff(before: ProfileState, after: ProfileState, touchedSongId?: string, touchedSessionId?: string | null) {
   pending.userTouch = true;
+  if ((after.settings?.showKeptInDig ?? false) !== (before.settings?.showKeptInDig ?? false)) {
+    pending.hasSettingsUpdate = true;
+  }
   pending.dSongsSeen += after.totals.songsSeen - before.totals.songsSeen;
   pending.dKept += after.totals.kept - before.totals.kept;
   pending.dPlayMs += after.totals.playMs - before.totals.playMs;
@@ -281,6 +295,10 @@ function recordStateDiff(before: ProfileState, after: ProfileState, touchedSongI
     const dDigs = nextP.digs - (prevP?.digs ?? 0);
     const newRoles = nextP.roles.filter((r) => !(prevP?.roles ?? []).includes(r));
     const imgChanged = nextP.image !== prevP?.image && nextP.image !== undefined;
+    const linksChanged =
+      (nextP.spotifyId !== prevP?.spotifyId && nextP.spotifyId !== undefined) ||
+      (nextP.spotifyUrl !== prevP?.spotifyUrl && nextP.spotifyUrl !== undefined) ||
+      (nextP.geniusUrl !== prevP?.geniusUrl && nextP.geniusUrl !== undefined);
     const gidChanged = nextP.geniusId !== prevP?.geniusId && !!nextP.geniusId;
     if (
       !prevP ||
@@ -291,6 +309,7 @@ function recordStateDiff(before: ProfileState, after: ProfileState, touchedSongI
       dDigs !== 0 ||
       newRoles.length > 0 ||
       imgChanged ||
+      linksChanged ||
       gidChanged
     ) {
       const cur = pending.people.get(pid);
@@ -309,6 +328,10 @@ function recordStateDiff(before: ProfileState, after: ProfileState, touchedSongI
         geniusId: nextP.geniusId ?? cur?.geniusId,
         hasImageUpdate: cur?.hasImageUpdate || imgChanged,
         image: imgChanged ? nextP.image : cur?.image,
+        hasLinksUpdate: cur?.hasLinksUpdate || linksChanged,
+        spotifyId: linksChanged ? nextP.spotifyId : cur?.spotifyId,
+        spotifyUrl: linksChanged ? nextP.spotifyUrl : cur?.spotifyUrl,
+        geniusUrl: linksChanged ? nextP.geniusUrl : cur?.geniusUrl,
       });
     }
   }
@@ -366,6 +389,7 @@ export async function flushProfileBatch(): Promise<void> {
             name: user.name,
             photo: user.photo,
             ...(snapPending.isNewUserDoc ? { createdAt: state.createdAt || now } : {}),
+            ...(snapPending.hasSettingsUpdate || snapPending.isNewUserDoc ? { settings: state.settings ?? { showKeptInDig: false } } : {}),
             lastSeenAt: Math.max(state.lastSeenAt, now),
             totals: {
               songsSeen: increment(snapPending.dSongsSeen),
@@ -393,6 +417,8 @@ export async function flushProfileBatch(): Promise<void> {
               singers: sd.doc.singers ?? [],
               kept: sd.doc.kept,
               keptAt: sd.doc.keptAt,
+              likes: sd.doc.likes,
+              ...(sd.doc.fromLegacyNote ? { fromLegacyNote: true } : {}),
               playMs: increment(sd.dPlayMs),
               plays: increment(sd.dPlays),
               skips: increment(sd.dSkips),
@@ -420,6 +446,13 @@ export async function flushProfileBatch(): Promise<void> {
               lastAt: pd.lastAt,
               ...(pd.geniusId ? { geniusId: pd.geniusId } : {}),
               ...(pd.hasImageUpdate ? { image: pd.image ?? null } : {}),
+              ...(pd.hasLinksUpdate
+                ? {
+                    spotifyId: pd.spotifyId ?? null,
+                    spotifyUrl: pd.spotifyUrl ?? null,
+                    geniusUrl: pd.geniusUrl ?? null,
+                  }
+                : {}),
             },
             { merge: true },
           );
@@ -458,6 +491,7 @@ export async function flushProfileBatch(): Promise<void> {
       saveUserCache(user.uid, state, true);
       pending.userTouch = pending.userTouch || snapPending.userTouch;
       pending.isNewUserDoc = pending.isNewUserDoc || snapPending.isNewUserDoc;
+      pending.hasSettingsUpdate = pending.hasSettingsUpdate || snapPending.hasSettingsUpdate;
       pending.dSongsSeen += snapPending.dSongsSeen;
       pending.dKept += snapPending.dKept;
       pending.dPlayMs += snapPending.dPlayMs;
@@ -488,6 +522,10 @@ export async function flushProfileBatch(): Promise<void> {
           geniusId: cur?.geniusId ?? pd.geniusId,
           hasImageUpdate: cur?.hasImageUpdate || pd.hasImageUpdate,
           image: cur?.hasImageUpdate ? cur.image : pd.image,
+          hasLinksUpdate: cur?.hasLinksUpdate || pd.hasLinksUpdate,
+          spotifyId: cur?.hasLinksUpdate ? cur.spotifyId : pd.spotifyId,
+          spotifyUrl: cur?.hasLinksUpdate ? cur.spotifyUrl : pd.spotifyUrl,
+          geniusUrl: cur?.hasLinksUpdate ? cur.geniusUrl : pd.geniusUrl,
         });
       }
       snapPending.sessions.forEach((s) => pending.sessions.add(s));
@@ -526,6 +564,8 @@ async function loadRemoteProfile(uid: string): Promise<{ remote: ProfileState; e
       singers: Array.isArray(v.singers) ? v.singers : [],
       kept: !!v.kept,
       keptAt: typeof v.keptAt === "number" ? v.keptAt : null,
+      likes: typeof v.likes === "number" ? v.likes : v.kept ? 1 : 0,
+      ...(v.fromLegacyNote ? { fromLegacyNote: true } : {}),
       playMs: Number(v.playMs ?? 0),
       plays: Number(v.plays ?? 0),
       skips: Number(v.skips ?? 0),
@@ -548,6 +588,9 @@ async function loadRemoteProfile(uid: string): Promise<{ remote: ProfileState; e
       lastAt: Number(v.lastAt ?? 0),
       ...(typeof v.geniusId === "number" ? { geniusId: v.geniusId } : {}),
       ...(v.image === null || typeof v.image === "string" ? { image: v.image } : {}),
+      ...(v.spotifyId === null || typeof v.spotifyId === "string" ? { spotifyId: v.spotifyId } : {}),
+      ...(v.spotifyUrl === null || typeof v.spotifyUrl === "string" ? { spotifyUrl: v.spotifyUrl } : {}),
+      ...(v.geniusUrl === null || typeof v.geniusUrl === "string" ? { geniusUrl: v.geniusUrl } : {}),
     };
   });
 
@@ -575,6 +618,7 @@ async function loadRemoteProfile(uid: string): Promise<{ remote: ProfileState; e
       createdAt: typeof uData?.createdAt === "number" ? uData.createdAt : now,
       lastSeenAt: typeof uData?.lastSeenAt === "number" ? uData.lastSeenAt : now,
       totals: uData?.totals ?? { songsSeen: 0, kept: 0, playMs: 0, sessions: 0 },
+      settings: { showKeptInDig: uData?.settings?.showKeptInDig ?? loadShowKeptSetting() },
       songs,
       people,
       sessions,
@@ -600,6 +644,7 @@ async function writeMergedStateToFirestore(user: AuthUser, merged: ProfileState)
         createdAt: merged.createdAt || now,
         lastSeenAt: Math.max(merged.lastSeenAt, now),
         totals: merged.totals,
+        settings: merged.settings ?? { showKeptInDig: false },
         mergedIds: merged.mergedIds ?? [],
       },
       { merge: true },
@@ -618,6 +663,8 @@ async function writeMergedStateToFirestore(user: AuthUser, merged: ProfileState)
         singers: s.singers ?? [],
         kept: s.kept,
         keptAt: s.keptAt,
+        likes: s.likes,
+        ...(s.fromLegacyNote ? { fromLegacyNote: true } : {}),
         playMs: s.playMs,
         plays: s.plays,
         skips: s.skips,
@@ -639,6 +686,9 @@ async function writeMergedStateToFirestore(user: AuthUser, merged: ProfileState)
         lastAt: p.lastAt,
         ...(p.geniusId ? { geniusId: p.geniusId } : {}),
         ...(p.image !== undefined ? { image: p.image } : {}),
+        ...(p.spotifyId !== undefined ? { spotifyId: p.spotifyId } : {}),
+        ...(p.spotifyUrl !== undefined ? { spotifyUrl: p.spotifyUrl } : {}),
+        ...(p.geniusUrl !== undefined ? { geniusUrl: p.geniusUrl } : {}),
       });
     });
   }
@@ -743,6 +793,7 @@ async function handleUserSignedIn(fbUser: User) {
       }
     }
     saveUserCache(user.uid, state, false);
+    saveShowKeptSetting(!!state.settings?.showKeptInDig);
   } catch (e) {
     console.warn("[profile] remote profile unavailable, using local cache until Firestore is accessible", e);
     if (currentUser?.uid === user.uid) {
@@ -802,11 +853,13 @@ export function initProfileClient() {
 
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
+      player.checkpoint();
       finishActiveFocus();
       void flushProfileBatch();
     }
   });
   window.addEventListener("pagehide", () => {
+    player.checkpoint();
     finishActiveFocus();
     void flushProfileBatch();
   });
@@ -938,8 +991,8 @@ export const profileTracker = {
     applyMutation((s) => recordSongEnrich(s, song), { songId: song.id });
   },
 
-  keep(song: ProfileSongInput, path?: PathStep[]) {
-    applyMutation((s) => recordKeepSong(s, song, { sessionId: currentSessionId, path }), {
+  keep(song: ProfileSongInput, path?: PathStep[], addLikeIfAlreadyKept = true) {
+    applyMutation((s) => recordKeepSong(s, song, { sessionId: currentSessionId, path, addLikeIfAlreadyKept }), {
       songId: song.id,
       sessionId: currentSessionId,
     });
@@ -986,8 +1039,17 @@ export const profileTracker = {
     applyMutation((s) => recordPersonAction(s, person, { addDigs: 1 }));
   },
 
-  setPersonImage(personId: string, image: string | null) {
-    applyMutation((s) => recordPersonImage(s, personId, image));
+  setPersonImage(
+    personId: string,
+    image: string | null,
+    links?: { spotifyId?: string | null; spotifyUrl?: string | null; geniusUrl?: string | null },
+  ) {
+    applyMutation((s) => recordPersonImage(s, personId, image, links));
+  },
+
+  setShowKeptInDig(show: boolean) {
+    saveShowKeptSetting(show);
+    applyMutation((s) => recordProfileSettings(s, { showKeptInDig: show }), { flushSoon: true });
   },
 
   updatePath(path: PathStep[]) {

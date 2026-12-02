@@ -5,6 +5,7 @@ import type {
   ProfileMaker,
   ProfilePersonDoc,
   ProfileSessionDoc,
+  ProfileSettings,
   ProfileSinger,
   ProfileSongDoc,
   ProfileSongInput,
@@ -33,6 +34,7 @@ export function emptyProfileState(mergeId = makeMergeId(), now = Date.now()): Pr
     createdAt: now,
     lastSeenAt: now,
     totals: { songsSeen: 0, kept: 0, playMs: 0, sessions: 0 },
+    settings: { showKeptInDig: false },
     songs: {},
     people: {},
     sessions: {},
@@ -163,6 +165,7 @@ function upsertSongDoc(prev: ProfileSongDoc | undefined, input: ProfileSongInput
       singers: mergeSingers([], input.singers),
       kept: false,
       keptAt: null,
+      likes: 0,
       playMs: 0,
       plays: 0,
       skips: 0,
@@ -171,6 +174,7 @@ function upsertSongDoc(prev: ProfileSongDoc | undefined, input: ProfileSongInput
   }
   return {
     ...prev,
+    likes: prev.likes ?? (prev.kept ? 1 : 0),
     title: input.title || prev.title,
     artist: input.artist || prev.artist,
     cover: input.cover ?? prev.cover ?? null,
@@ -224,17 +228,24 @@ export function recordSongEnrich(state: ProfileState, song: ProfileSongInput, at
 export function recordKeepSong(
   state: ProfileState,
   song: ProfileSongInput,
-  opts: { sessionId?: string | null; path?: PathStep[]; at?: number } = {},
+  opts: { sessionId?: string | null; path?: PathStep[]; addLikeIfAlreadyKept?: boolean; at?: number } = {},
 ): ProfileState {
   const at = opts.at ?? Date.now();
   const songId = safeDocId(song.id);
   const prev = state.songs[songId];
   const alreadyKept = !!prev?.kept;
   const base = upsertSongDoc(prev, song, at);
+  const prevLikes = alreadyKept ? Math.max(1, prev.likes ?? 1) : 0;
+  const nextLikes = alreadyKept
+    ? opts.addLikeIfAlreadyKept
+      ? prevLikes + 1
+      : prevLikes
+    : 1;
   const updated: ProfileSongDoc = {
     ...base,
     kept: true,
     keptAt: alreadyKept ? (prev.keptAt ?? at) : at,
+    likes: nextLikes,
   };
   const songs = { ...state.songs, [songId]: updated };
   const sessions = { ...state.sessions };
@@ -251,7 +262,7 @@ export function recordKeepSong(
   return recomputeDerived({ ...state, lastSeenAt: Math.max(state.lastSeenAt, at), songs, sessions });
 }
 
-/** 디깅 노트에서 곡을 지웠을 때: kept=false로 바꾸고 연결된 사람들의 keptSongs(in-degree)를 줄인다 */
+/** 디깅 노트에서 곡을 지웠을 때: kept=false, likes=0으로 바꾸고 연결된 사람들의 keptSongs(in-degree)를 줄인다 */
 export function recordUnkeepSong(state: ProfileState, rawSongId: string, at = Date.now()): ProfileState {
   const songId = safeDocId(rawSongId);
   const prev = state.songs[songId];
@@ -262,6 +273,7 @@ export function recordUnkeepSong(state: ProfileState, rawSongId: string, at = Da
       ...prev,
       kept: false,
       keptAt: null,
+      likes: 0,
       lastAt: Math.max(prev.lastAt, at),
     },
   };
@@ -353,17 +365,47 @@ export function recordPersonAction(
   return { ...state, lastSeenAt: Math.max(state.lastSeenAt, at), people };
 }
 
-export function recordPersonImage(state: ProfileState, rawPersonId: string, image: string | null): ProfileState {
+export function recordPersonImage(
+  state: ProfileState,
+  rawPersonId: string,
+  image: string | null,
+  links?: { spotifyId?: string | null; spotifyUrl?: string | null; geniusUrl?: string | null },
+): ProfileState {
   const pid = safeDocId(rawPersonId);
   const prev = state.people[pid];
-  if (!prev || prev.image === image) return state;
+  if (!prev) return state;
+  const nextSpId = links?.spotifyId !== undefined ? links.spotifyId : prev.spotifyId;
+  const nextSpUrl = links?.spotifyUrl !== undefined ? links.spotifyUrl : prev.spotifyUrl;
+  const nextGnUrl = links?.geniusUrl !== undefined ? links.geniusUrl : prev.geniusUrl;
+  if (
+    prev.image === image &&
+    prev.spotifyId === nextSpId &&
+    prev.spotifyUrl === nextSpUrl &&
+    prev.geniusUrl === nextGnUrl
+  ) {
+    return state;
+  }
   return {
     ...state,
     people: {
       ...state.people,
-      [pid]: { ...prev, image },
+      [pid]: {
+        ...prev,
+        image,
+        ...(nextSpId !== undefined ? { spotifyId: nextSpId } : {}),
+        ...(nextSpUrl !== undefined ? { spotifyUrl: nextSpUrl } : {}),
+        ...(nextGnUrl !== undefined ? { geniusUrl: nextGnUrl } : {}),
+      },
     },
   };
+}
+
+export function recordProfileSettings(state: ProfileState, patch: Partial<ProfileSettings>): ProfileState {
+  const next: ProfileSettings = {
+    showKeptInDig: patch.showKeptInDig ?? state.settings?.showKeptInDig ?? false,
+  };
+  if ((state.settings?.showKeptInDig ?? false) === next.showKeptInDig) return state;
+  return { ...state, settings: next };
 }
 
 export function recordSessionPath(
@@ -470,10 +512,13 @@ export function mergeNoteItemsIntoProfile(
     if (opts.force && prev && !prev.kept) continue;
     if (!prev || !prev.kept) mergedCount++;
     const base = upsertSongDoc(prev, input, addedAt);
+    const itemLikes = Math.max(1, it.likes ?? 1);
     songs[sid] = {
       ...base,
       kept: true,
       keptAt: prev?.kept && prev.keptAt ? Math.min(prev.keptAt, addedAt) : addedAt,
+      likes: prev?.kept ? Math.max(prev.likes ?? 1, itemLikes) : itemLikes,
+      fromLegacyNote: prev ? Boolean(prev.fromLegacyNote && prev.playMs === 0) : true,
     };
   }
 
@@ -508,6 +553,7 @@ export function profileSongsToNoteItems(state: ProfileState): NoteItem[] {
           : []),
       ],
       addedAt: s.keptAt ?? s.lastAt,
+      likes: Math.max(1, s.likes || 1),
     }));
 }
 
@@ -550,6 +596,8 @@ export function mergeProfileStates(
         singers: mergeSingers(rs.singers ?? [], ls.singers ?? []),
         kept,
         keptAt: kept ? (keptTimes.length ? Math.min(...keptTimes) : Math.max(rs.lastAt, ls.lastAt)) : null,
+        likes: kept ? Math.max(1, rs.likes ?? 0, ls.likes ?? 0) : 0,
+        ...(rs.fromLegacyNote && ls.playMs === 0 && rs.playMs === 0 ? { fromLegacyNote: true } : {}),
         playMs: rs.playMs + ls.playMs,
         plays: rs.plays + ls.plays,
         skips: rs.skips + ls.skips,
@@ -567,6 +615,9 @@ export function mergeProfileStates(
     } else {
       const geniusId = rp.geniusId ?? lp.geniusId;
       const image = rp.image !== undefined ? rp.image : lp.image;
+      const spotifyId = rp.spotifyId !== undefined ? rp.spotifyId : lp.spotifyId;
+      const spotifyUrl = rp.spotifyUrl !== undefined ? rp.spotifyUrl : lp.spotifyUrl;
+      const geniusUrl = rp.geniusUrl !== undefined ? rp.geniusUrl : lp.geniusUrl;
       people[id] = {
         ...rp,
         name: rp.name || lp.name,
@@ -577,6 +628,9 @@ export function mergeProfileStates(
         lastAt: Math.max(rp.lastAt, lp.lastAt),
         ...(geniusId ? { geniusId } : {}),
         ...(image !== undefined ? { image } : {}),
+        ...(spotifyId !== undefined ? { spotifyId } : {}),
+        ...(spotifyUrl !== undefined ? { spotifyUrl } : {}),
+        ...(geniusUrl !== undefined ? { geniusUrl } : {}),
       };
     }
   }
@@ -607,6 +661,9 @@ export function mergeProfileStates(
     createdAt: Math.min(remote.createdAt || Date.now(), localAnon.createdAt || Date.now()),
     lastSeenAt: Math.max(remote.lastSeenAt, localAnon.lastSeenAt),
     totals: remote.totals,
+    settings: {
+      showKeptInDig: remote.settings?.showKeptInDig ?? localAnon.settings?.showKeptInDig ?? false,
+    },
     songs,
     people,
     sessions,
@@ -627,6 +684,9 @@ export interface RankedPerson {
   digs: number;
   image?: string | null;
   geniusId?: number;
+  spotifyId?: string | null;
+  spotifyUrl?: string | null;
+  geniusUrl?: string | null;
   /** 이 사람과 연결된 대표 곡 ID (디깅 시작용) */
   sampleSongId?: string;
   sampleSongTitle?: string;
@@ -641,6 +701,8 @@ export interface RankedSong {
   isrc?: string | null;
   kept: boolean;
   keptAt: number | null;
+  likes: number;
+  fromLegacyNote?: boolean;
   playMs: number;
   plays: number;
   /** 다시 들은 횟수 (plays - 1, 최소 0) */
@@ -649,7 +711,7 @@ export interface RankedSong {
 
 /**
  * Top 5 계산:
- * - 곡: 담은 곡(kept=true)만 대상 (탐색만 한 곡 제외), 재생 시간 → 다시 듣기 → 최근 담은 순
+ * - 곡: 담은 곡(kept=true)만 대상 (탐색만 한 곡 제외), 좋아요(likes) → 재생 시간(playMs) → 다시 듣기(replays) → 최근 담은 순
  * - 만든 사람 / 가수: 담은 곡 수(keptSongs) 우선, 같으면 재생 시간(playMs) 순
  */
 export function computeTopLists(state: ProfileState, limit = 5): {
@@ -677,6 +739,9 @@ export function computeTopLists(state: ProfileState, limit = 5): {
         digs: pDoc?.digs ?? 0,
         image: pDoc?.image,
         geniusId: pDoc?.geniusId ?? m.geniusId,
+        spotifyId: pDoc?.spotifyId,
+        spotifyUrl: pDoc?.spotifyUrl,
+        geniusUrl: pDoc?.geniusUrl,
       };
       cur.roles = [...new Set([...cur.roles, ...makerRoles])];
       if (s.kept) {
@@ -709,6 +774,9 @@ export function computeTopLists(state: ProfileState, limit = 5): {
         digs: pDoc?.digs ?? 0,
         image: pDoc?.image,
         geniusId: pDoc?.geniusId,
+        spotifyId: pDoc?.spotifyId,
+        spotifyUrl: pDoc?.spotifyUrl,
+        geniusUrl: pDoc?.geniusUrl,
       };
       if (s.kept) {
         cur.keptSongs += 1;
@@ -738,6 +806,9 @@ export function computeTopLists(state: ProfileState, limit = 5): {
         digs: p.digs,
         image: p.image,
         geniusId: p.geniusId,
+        spotifyId: p.spotifyId,
+        spotifyUrl: p.spotifyUrl,
+        geniusUrl: p.geniusUrl,
       });
     }
     if (p.roles.includes("가수") && !singerStats.has(p.id) && p.keptSongs > 0) {
@@ -750,6 +821,9 @@ export function computeTopLists(state: ProfileState, limit = 5): {
         digs: p.digs,
         image: p.image,
         geniusId: p.geniusId,
+        spotifyId: p.spotifyId,
+        spotifyUrl: p.spotifyUrl,
+        geniusUrl: p.geniusUrl,
       });
     }
   }
@@ -767,7 +841,7 @@ export function computeTopLists(state: ProfileState, limit = 5): {
     .sort(byPersonRank)
     .slice(0, limit);
 
-  // 탐색만 한 곡(kept=false)은 제외하고 담은 곡만 재생 시간 → 다시 듣기 → 최근 담은 순
+  // 탐색만 한 곡(kept=false)은 제외하고 담은 곡만 좋아요(likes) → 재생 시간 → 다시 듣기 → 최근 담은 순
   const songs: RankedSong[] = Object.values(state.songs)
     .filter((s) => s.kept)
     .map((s) => ({
@@ -779,12 +853,15 @@ export function computeTopLists(state: ProfileState, limit = 5): {
       isrc: s.isrc ?? null,
       kept: s.kept,
       keptAt: s.keptAt,
+      likes: Math.max(1, s.likes || 1),
+      fromLegacyNote: Boolean(s.fromLegacyNote && s.playMs === 0),
       playMs: s.playMs,
       plays: s.plays,
       replays: Math.max(0, s.plays - 1),
     }))
     .sort(
       (a, b) =>
+        b.likes - a.likes ||
         b.playMs - a.playMs ||
         b.replays - a.replays ||
         (b.keptAt ?? 0) - (a.keptAt ?? 0) ||
@@ -822,6 +899,34 @@ export function buildProfileHeadline(state: ProfileState): string | null {
   return `당신이 담은 곡은 ${a}${josaWa(a)} ${b}${josaReul(b)} 중심으로 모여 있어요`;
 }
 
+export type PersonRoleFilter = "all" | "maker" | "singer";
+
+export function matchesPersonRoleFilter(roles: string[], filter: PersonRoleFilter): boolean {
+  if (filter === "maker") return roles.some(isMakerRole);
+  if (filter === "singer") return roles.includes("가수");
+  return true;
+}
+
+/** 쉽게 보기 표지 띠: 같은 앨범(같은 cover URL 또는 같은 releaseGroupId)은 한 장만 남긴다 */
+export function dedupeAlbumCovers<
+  T extends { id: string; cover?: string | null; releaseGroupId?: string | null },
+>(songs: T[], limit = 6): T[] {
+  const seenRg = new Set<string>();
+  const seenCover = new Set<string>();
+  const out: T[] = [];
+  for (const s of songs) {
+    const rg = s.releaseGroupId?.trim();
+    const cv = s.cover?.trim();
+    if (rg && seenRg.has(rg)) continue;
+    if (cv && seenCover.has(cv)) continue;
+    if (rg) seenRg.add(rg);
+    if (cv) seenCover.add(cv);
+    out.push(s);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 export interface EasyPersonRow {
   id: string;
   name: string;
@@ -830,6 +935,9 @@ export interface EasyPersonRow {
   playMs: number;
   image?: string | null;
   geniusId?: number;
+  spotifyId?: string | null;
+  spotifyUrl?: string | null;
+  geniusUrl?: string | null;
   sampleSongId?: string;
   songs: Array<{
     id: string;
@@ -841,8 +949,12 @@ export interface EasyPersonRow {
   }>;
 }
 
-/** 쉽게 보기 목록: keptSongs 순 상위 인물(최대 30명)과 각자가 참여한 담은 곡 목록 */
-export function computeEasyPeople(state: ProfileState, maxPeople = 30): EasyPersonRow[] {
+/** 쉽게 보기 목록: keptSongs 순 상위 인물(최대 maxPeople명)과 각자가 참여한 담은 곡 목록 */
+export function computeEasyPeople(
+  state: ProfileState,
+  maxPeople = 30,
+  roleFilter: PersonRoleFilter = "all",
+): EasyPersonRow[] {
   const keptSongs = Object.values(state.songs)
     .filter((s) => s.kept)
     .sort((a, b) => (b.keptAt ?? b.lastAt) - (a.keptAt ?? a.lastAt));
@@ -870,6 +982,7 @@ export function computeEasyPeople(state: ProfileState, maxPeople = 30): EasyPers
       });
     }
     for (const [pid, info] of perSong) {
+      if (!matchesPersonRoleFilter(info.roles, roleFilter)) continue;
       const pDoc = state.people[pid];
       const cur: EasyPersonRow = map.get(pid) ?? {
         id: pid,
@@ -879,6 +992,9 @@ export function computeEasyPeople(state: ProfileState, maxPeople = 30): EasyPers
         playMs: pDoc?.playMs ?? 0,
         image: pDoc?.image,
         geniusId: pDoc?.geniusId ?? info.geniusId,
+        spotifyId: pDoc?.spotifyId,
+        spotifyUrl: pDoc?.spotifyUrl,
+        geniusUrl: pDoc?.geniusUrl,
         sampleSongId: s.id,
         songs: [],
       };
@@ -896,9 +1012,9 @@ export function computeEasyPeople(state: ProfileState, maxPeople = 30): EasyPers
     }
   }
 
-  // 만든 사람(작곡·작사·편곡·프로듀서)을 같은 곡 수일 때 가수 전용보다 먼저 배치
   const hasCoreRole = (r: EasyPersonRow) => r.roles.some(isMakerRole);
   return [...map.values()]
+    .filter((r) => matchesPersonRoleFilter(r.roles, roleFilter))
     .sort(
       (a, b) =>
         b.keptSongs - a.keptSongs ||
@@ -918,6 +1034,10 @@ export interface GraphPersonNode {
   keptSongs: number;
   playMs: number;
   image?: string | null;
+  geniusId?: number;
+  spotifyId?: string | null;
+  spotifyUrl?: string | null;
+  geniusUrl?: string | null;
   sampleSongId?: string;
   songTitles: string[];
 }
@@ -944,18 +1064,20 @@ export interface GraphEdge {
 /**
  * 연결 지도 데이터:
  * - minKeptSongs: 기본 2 (keptSongs 2 이상인 사람만), "모두 보기"면 1 (상위 30명까지)
+ * - roleFilter: 전체 | 만든 사람 | 부른 사람
  */
 export function buildCreditGraph(
   state: ProfileState,
   maxPeople = 30,
   minKeptSongs = 1,
+  roleFilter: PersonRoleFilter = "all",
 ): { nodes: GraphNode[]; edges: GraphEdge[]; keptSongCount: number; totalQualifiedAll: number } {
   const keptSongs = Object.values(state.songs).filter((s) => s.kept);
   if (keptSongs.length < 3) {
     return { nodes: [], edges: [], keptSongCount: keptSongs.length, totalQualifiedAll: 0 };
   }
 
-  const easyAll = computeEasyPeople(state, maxPeople);
+  const easyAll = computeEasyPeople(state, maxPeople, roleFilter);
   const filteredPeople = easyAll.filter((p) => p.keptSongs >= minKeptSongs);
 
   const allowedPeople = new Set(filteredPeople.map((p) => p.id));
@@ -992,6 +1114,10 @@ export function buildCreditGraph(
     keptSongs: p.keptSongs,
     playMs: p.playMs,
     image: p.image,
+    geniusId: p.geniusId,
+    spotifyId: p.spotifyId,
+    spotifyUrl: p.spotifyUrl,
+    geniusUrl: p.geniusUrl,
     sampleSongId: p.sampleSongId,
     songTitles: p.songs.map((s) => s.title),
   }));
@@ -1001,6 +1127,41 @@ export function buildCreditGraph(
     edges,
     keptSongCount: keptSongs.length,
     totalQualifiedAll: easyAll.length,
+  };
+}
+
+/**
+ * 재생 기록 시작 시점 및 예전 노트 병합 곡(재생 기록 없음) 개수:
+ * 예: "들은 시간 3분 · 12/2부터 기록"
+ */
+export function playTrackedSince(state: ProfileState): {
+  sinceLabel: string | null;
+  legacyNoPlayCount: number;
+} {
+  let legacyNoPlayCount = 0;
+  let earliestTracked = Number.POSITIVE_INFINITY;
+
+  for (const s of Object.values(state.songs)) {
+    if (s.kept && s.fromLegacyNote && s.playMs === 0) {
+      legacyNoPlayCount++;
+    } else if (s.lastAt > 0 && !s.fromLegacyNote) {
+      earliestTracked = Math.min(earliestTracked, s.lastAt);
+    }
+  }
+  for (const ses of Object.values(state.sessions)) {
+    if (ses.startedAt > 0) earliestTracked = Math.min(earliestTracked, ses.startedAt);
+  }
+  if (!Number.isFinite(earliestTracked) && state.createdAt > 0) {
+    earliestTracked = state.createdAt;
+  }
+  if (!Number.isFinite(earliestTracked) || earliestTracked <= 0) {
+    return { sinceLabel: null, legacyNoPlayCount };
+  }
+  const d = new Date(earliestTracked);
+  if (Number.isNaN(d.getTime())) return { sinceLabel: null, legacyNoPlayCount };
+  return {
+    sinceLabel: `${d.getMonth() + 1}/${d.getDate()}부터 기록`,
+    legacyNoPlayCount,
   };
 }
 

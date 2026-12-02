@@ -19,10 +19,32 @@ export interface NoteItem {
   /** 이 곡을 찾게 해 준 크레딧 인물 */
   people: NotePerson[];
   addedAt: number;
+  /** 좋아요 수 (처음 담기 = 1, "더 좋아요"마다 +1) */
+  likes?: number;
 }
 
 const KEY = "dig:note";
+const SHOW_KEPT_KEY = "dig:settings:showKept";
 const MAX = 500;
+
+export function loadShowKeptSetting(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return localStorage.getItem(SHOW_KEPT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function saveShowKeptSetting(show: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (show) localStorage.setItem(SHOW_KEPT_KEY, "1");
+    else localStorage.removeItem(SHOW_KEPT_KEY);
+  } catch {
+    /* 저장 실패는 무시 */
+  }
+}
 
 export function loadNote(): NoteItem[] {
   try {

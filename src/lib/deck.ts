@@ -418,6 +418,21 @@ export function modeScore(mode: SoundMode, base: AudioFeatures | null | undefine
   }
 }
 
+/**
+ * "이미 담은 곡도 디깅에 보여주기" 설정이 꺼져 있을 때(showKept=false) 후보 제외 여부.
+ * 시작 곡(isOrigin)에는 적용하지 않고 추천 후보에만 적용한다.
+ */
+export function isBlockedByKeptFilter(
+  song: { id: string; isrc?: string | null; isrcs?: string[] },
+  opts: { showKept: boolean; keptIds: Set<string>; keptIsrcs: Set<string> },
+): boolean {
+  if (opts.showKept) return false;
+  if (opts.keptIds.has(song.id)) return true;
+  if (song.isrc && opts.keptIsrcs.has(song.isrc.toUpperCase())) return true;
+  if (song.isrcs?.some((i) => opts.keptIsrcs.has(i.toUpperCase()))) return true;
+  return false;
+}
+
 /* ───────────── 시작 곡·Spotify 카드 보조 ───────────── */
 
 export const isSpotifyCardId = (id: string): boolean => id.startsWith("sp:");
@@ -776,6 +791,10 @@ export class Deck {
   private seenList: string[];
   /** 이번 세션에서 이미 지나간(또는 시작 곡인) 녹음 ID */
   private sessionSeen = new Set<string>();
+  /** "이미 담은 곡도 디깅에 보여주기" 설정 (기본 false = 담은 곡 후보 제외) */
+  private showKept = false;
+  private keptIds = new Set<string>();
+  private keptIsrcs = new Set<string>();
   private retryTimers = new Set<ReturnType<typeof setTimeout>>();
   private originDepletedNotified = false;
   private progress: DeckProgress = { phase: "idle", done: 0, total: 0 };
@@ -1172,10 +1191,16 @@ export class Deck {
    * 담기: 저장(노트는 화면 쪽) + 방향. 이 곡의 크레딧 인물을 뒤에서 읽어 비중을 더한다.
    * 시작 곡 카드 자체를 담을 때는 노트에 저장만 하고 첫 추천 카드로 넘어간다.
    */
-  keep(): DeckCard | undefined {
+  keep(boostOrigin = false): DeckCard | undefined {
     const card = this.queue[0];
     if (!card) return undefined;
     if (card.isOrigin) {
+      if (boostOrigin) {
+        for (const v of card.via) {
+          const p = this.people.get(v.personId);
+          if (p) p.weight += WEIGHT.KEEP;
+        }
+      }
       return this.advance();
     }
     const lead = card.via[0];
@@ -1551,6 +1576,31 @@ export class Deck {
     }
   }
 
+  private isBlockedByKept(id: string, isrcs?: Array<string | undefined>): boolean {
+    const clean = (isrcs ?? []).filter((x): x is string => !!x);
+    return isBlockedByKeptFilter(
+      { id, isrcs: clean },
+      { showKept: this.showKept, keptIds: this.keptIds, keptIsrcs: this.keptIsrcs },
+    );
+  }
+
+  /** 담은 곡 후보 제외/표시 설정 동기화 (꺼지면 대기 중인 비시작 후보에서도 즉시 제외) */
+  setKeptFilter(opts: { showKept: boolean; keptIds: Iterable<string>; keptIsrcs: Iterable<string> }) {
+    this.showKept = opts.showKept;
+    this.keptIds = new Set(opts.keptIds);
+    this.keptIsrcs = new Set([...opts.keptIsrcs].map((i) => i.toUpperCase()));
+    if (!this.showKept) {
+      this.pool = this.pool.filter((c) => !this.isBlockedByKept(c.id, [c.isrc, ...(c.isrcs ?? [])]));
+      if (this.queue.length > 1) {
+        const front = this.queue[0];
+        const rest = this.queue.slice(1).filter((c) => !c.isOrigin && !this.isBlockedByKept(c.id, [c.isrc, ...(c.isrcs ?? [])]));
+        this.queue = [front, ...rest];
+        this.fillQueue();
+        this.emit();
+      }
+    }
+  }
+
   /** 가수 축 Spotify 보충: /api/search?q=artist:"가수명"&lang=ko (최대 2페이지), 가수 ID 일치 + 필터 적용 */
   private async spotifySingerItems(p: PersonState): Promise<QItem[]> {
     const raw = await spotifyArtistTracks(p.name, 2);
@@ -1562,7 +1612,7 @@ export class Deck {
     const out: QItem[] = [];
     for (const t of tracks) {
       if (this.titles.has(normalizeTitle(t.name))) continue;
-      if (this.isBlockedBySeen(p, `sp:${t.id}`)) continue;
+      if (this.isBlockedBySeen(p, `sp:${t.id}`) || this.isBlockedByKept(`sp:${t.id}`, [t.isrc ?? undefined])) continue;
       out.push({
         kind: "recording",
         id: `sp:${t.id}`,
@@ -1681,7 +1731,7 @@ export class Deck {
             if (it.kind === "work" && origin.workIds.includes(it.id)) return false;
             if (it.kind === "recording") {
               if (isBackingTrack(it.title, it.disambiguation)) return false;
-              if (this.isBlockedBySeen(p, it.id)) return false;
+              if (this.isBlockedBySeen(p, it.id) || this.isBlockedByKept(it.id)) return false;
             }
             return true;
           });
@@ -1743,7 +1793,7 @@ export class Deck {
           it.rep = w.r;
           it.credits = w.c;
           if (w.r.id === origin.id || origin.workIds.includes(it.id)) continue;
-          if (this.isBlockedBySeen(p, w.r.id)) continue;
+          if (this.isBlockedBySeen(p, w.r.id) || this.isBlockedByKept(w.r.id, [w.r.i, ...(w.r.is ?? [])])) continue;
         }
         const key = normalizeTitle(it.title);
         if (this.titles.has(key)) {
@@ -1753,9 +1803,9 @@ export class Deck {
         if (it.kind === "work" && origin.workIds.includes(it.id)) continue; // 시작 곡과 같은 작품
         if (it.kind === "recording" && !it.spTrack) {
           if (isBackingTrack(it.title, it.disambiguation)) continue;
-          if (this.isBlockedBySeen(p, it.id)) continue;
+          if (this.isBlockedBySeen(p, it.id) || this.isBlockedByKept(it.id)) continue;
         }
-        if (it.spTrack && this.isBlockedBySeen(p, it.id)) continue;
+        if (it.spTrack && (this.isBlockedBySeen(p, it.id) || this.isBlockedByKept(it.id, [it.spTrack.isrc ?? undefined]))) continue;
         picked.push({ p, it });
         n++;
       }
@@ -1804,7 +1854,7 @@ export class Deck {
           const mbRec = await findRecordingByIsrc(t.isrc, opts);
           if (opts.signal.aborted) throw new AbortedError();
           if (mbRec) {
-            if (mbRec.id === origin.id || this.isBlockedBySeen(x.p, mbRec.id)) {
+            if (mbRec.id === origin.id || this.isBlockedBySeen(x.p, mbRec.id) || this.isBlockedByKept(mbRec.id, [...mbRec.isrcs, t.isrc])) {
               step();
               continue;
             }
@@ -1869,7 +1919,7 @@ export class Deck {
     for (const [x, id] of recIds) {
       const r = recs.get(id);
       if (!r || r.video || r.id === origin.id) continue;
-      if (this.isBlockedBySeen(x.p, r.id)) continue;
+      if (this.isBlockedBySeen(x.p, r.id) || this.isBlockedByKept(r.id, r.isrcs)) continue;
       if (isBackingTrack(r.title, r.disambiguation)) continue;
       // 노래가 아닌 트랙(60초 미만, 홍보·부틀렉만, Spokenword 등)과 아직 발매 전인 녹음은 카드로 만들지 않는다
       if (isNonSong(nonSongInput(r)) || isUnreleased(r.firstReleaseDate)) continue;
@@ -1908,7 +1958,7 @@ export class Deck {
     }
 
     for (const { p, it, t } of directSpCards) {
-      if (this.isBlockedBySeen(p, `sp:${t.id}`)) continue;
+      if (this.isBlockedBySeen(p, `sp:${t.id}`) || this.isBlockedByKept(`sp:${t.id}`, [t.isrc ?? undefined])) continue;
       const key = normalizeTitle(t.name);
       if (this.titles.has(key)) {
         this.addVia(key, p, it);

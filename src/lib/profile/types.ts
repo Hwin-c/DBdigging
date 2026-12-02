@@ -33,6 +33,11 @@ export interface ProfileTotals {
   sessions: number;
 }
 
+export interface ProfileSettings {
+  /** 이미 담은 곡도 디깅 추천 후보에 보여줄지 (기본 false = 숨김) */
+  showKeptInDig?: boolean;
+}
+
 /** users/{uid} */
 export interface ProfileUserDoc {
   name: string | null;
@@ -40,6 +45,7 @@ export interface ProfileUserDoc {
   createdAt: number;
   lastSeenAt: number;
   totals: ProfileTotals;
+  settings?: ProfileSettings;
   /** 중복 합치기 방지 식별자 목록 (익명 프로필·기존 디깅 노트 등) */
   mergedIds?: string[];
 }
@@ -56,6 +62,10 @@ export interface ProfileSongDoc {
   singers: ProfileSinger[];
   kept: boolean;
   keptAt: number | null;
+  /** 좋아요 수 (처음 담기 = 1, "더 좋아요" 누를 때마다 +1, 안 담은 곡 = 0) */
+  likes: number;
+  /** 예전 브라우저 노트에서 합쳐져 재생 기록이 없던 곡 표시 */
+  fromLegacyNote?: boolean;
   playMs: number;
   plays: number;
   skips: number;
@@ -79,6 +89,9 @@ export interface ProfilePersonDoc {
   geniusId?: number;
   /** 조회한 인물 사진 주소 (null이면 사진 없음 확인 완료, undefined면 미조회) */
   image?: string | null;
+  spotifyId?: string | null;
+  spotifyUrl?: string | null;
+  geniusUrl?: string | null;
 }
 
 /** users/{uid}/sessions/{id} */
@@ -99,6 +112,7 @@ export interface ProfileState {
   createdAt: number;
   lastSeenAt: number;
   totals: ProfileTotals;
+  settings?: ProfileSettings;
   songs: Record<string, ProfileSongDoc>;
   people: Record<string, ProfilePersonDoc>;
   sessions: Record<string, ProfileSessionDoc>;

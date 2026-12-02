@@ -1,10 +1,10 @@
 "use client";
 import clsx from "clsx";
-import { Bookmark, Loader2, X } from "lucide-react";
+import { Bookmark, Heart, Loader2, X } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Deck, SOUND_MODES, modeToast, type DeckCard, type DeckNotice, type DeckSnapshot } from "@/lib/deck";
-import { loadNote, saveNote, topPeople, type NoteItem } from "@/lib/note";
+import { loadNote, loadShowKeptSetting, saveNote, type NoteItem } from "@/lib/note";
 import { player, subscribeAudioPlay, type PlayerState } from "@/lib/preview";
 import { profileSongsToNoteItems, profileTracker, songInputFromCard } from "@/lib/profile";
 import { fetchPopularSongs } from "@/lib/proxy";
@@ -69,6 +69,9 @@ export function SwipeApp() {
   userRef.current = user;
   const accountNote = useMemo(() => profileSongsToNoteItems(profileState), [profileState]);
   const activeNote = user ? accountNote : note;
+  const activeNoteRef = useRef(activeNote);
+  activeNoteRef.current = activeNote;
+  const showKeptInDig = user ? !!profileState.settings?.showKeptInDig : (profileState.settings?.showKeptInDig ?? loadShowKeptSetting());
   const [leaving, setLeaving] = useState<{ card: DeckCard; dir: SwipeDir; n: number } | null>(null);
   const [toast, setToast] = useState<DeckNotice | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -106,21 +109,32 @@ export function SwipeApp() {
     void d.start(dig);
   }, [dig]);
 
-  // 카드 사본 보관 (오디오 재생 종료 시점에도 곡·크레딧 정보를 알기 위함)
+  // 카드 사본 보관 (오디오 재생 종료·화면 이탈 시점에도 곡·크레딧 정보를 누락 없이 알기 위함)
   const cardMapRef = useRef(new Map<string, DeckCard>());
-  useEffect(() => {
-    for (const c of snap.queue) cardMapRef.current.set(c.id, c);
-  }, [snap.queue]);
+  for (const c of snap.queue) cardMapRef.current.set(c.id, c);
 
-  // 실제 audio 미리듣기 재생 시간(ms) 수집
-  useEffect(
-    () =>
-      subscribeAudioPlay((key, playedMs, isFirst) => {
-        const c = cardMapRef.current.get(key);
-        if (c) profileTracker.playAudio(songInputFromCard(c), playedMs, isFirst);
-      }),
-    [],
-  );
+  // "이미 담은 곡도 디깅에 보여주기" 설정을 덱 후보 필터에 동기화
+  useEffect(() => {
+    const d = deckRef.current;
+    if (!d) return;
+    d.setKeptFilter({
+      showKept: showKeptInDig,
+      keptIds: activeNote.map((x) => x.id),
+      keptIsrcs: activeNote.map((x) => x.isrc).filter((x): x is string => !!x),
+    });
+  }, [showKeptInDig, activeNote]);
+
+  // 실제 audio 미리듣기 재생 시간(ms) 수집 (언마운트 직전 재생 중 구간 먼저 정산)
+  useEffect(() => {
+    const off = subscribeAudioPlay((key, playedMs, isFirst) => {
+      const c = cardMapRef.current.get(key);
+      if (c) profileTracker.playAudio(songInputFromCard(c), playedMs, isFirst);
+    });
+    return () => {
+      player.stop();
+      off();
+    };
+  }, []);
 
   // 시작 곡 준비 완료 시 세션 기록 + 프로필 화면에서 넘어온 인물 집중 자동 적용
   const sessionRecordedFor = useRef<string | null>(null);
@@ -214,6 +228,13 @@ export function SwipeApp() {
 
   const card = snap.queue[0];
   const origin = snap.origin;
+  const currentKeptLikes = useMemo(() => {
+    if (!card) return 0;
+    const hit = activeNote.find(
+      (x) => x.id === card.id || (!!card.isrc && !!x.isrc && x.isrc.toUpperCase() === card.isrc.toUpperCase()),
+    );
+    return hit ? Math.max(1, hit.likes ?? 1) : 0;
+  }, [card, activeNote]);
 
   /**
    * 이 카드를 재생한다. 어느 경우든 이전 곡은 여기서 동기적으로 멈춘다.
@@ -223,6 +244,7 @@ export function SwipeApp() {
    */
   const playCard = useCallback((c: DeckCard | undefined) => {
     if (!c) return;
+    cardMapRef.current.set(c.id, c);
     if (c.preview) player.playNow(c.id, c.preview);
     else if (c.preview === null) player.markNone(c.id);
     else void player.play(c.id, () => deckRef.current?.ensurePreview(c) ?? Promise.resolve(null));
@@ -257,9 +279,21 @@ export function SwipeApp() {
       player.stop();
       setLeaving((l) => ({ card: c, dir, n: (l?.n ?? 0) + 1 }));
       if (dir === "right") {
+        const wasAlreadyKept = activeNoteRef.current.some(
+          (x) => x.id === c.id || (!!c.isrc && !!x.isrc && x.isrc.toUpperCase() === c.isrc.toUpperCase()),
+        );
         if (!userRef.current) {
           setNote((prev) => {
-            if (prev.some((x) => x.id === c.id)) return prev;
+            const existingIdx = prev.findIndex(
+              (x) => x.id === c.id || (!!c.isrc && !!x.isrc && x.isrc.toUpperCase() === c.isrc.toUpperCase()),
+            );
+            if (existingIdx >= 0) {
+              const next = prev.map((x, i) =>
+                i === existingIdx ? { ...x, likes: Math.max(1, x.likes ?? 1) + 1 } : x,
+              );
+              saveNote(next);
+              return next;
+            }
             const next: NoteItem[] = [
               {
                 id: c.id,
@@ -270,6 +304,7 @@ export function SwipeApp() {
                 cover: c.cover ?? c.preview?.cover,
                 people: c.via.map((v) => ({ id: v.personId, name: v.name, role: v.role })),
                 addedAt: Date.now(),
+                likes: 1,
               },
               ...prev,
             ];
@@ -277,8 +312,8 @@ export function SwipeApp() {
             return next;
           });
         }
-        d.keep();
-        profileTracker.keep(songInputFromCard(c), d.snapshot().path);
+        d.keep(wasAlreadyKept && !!c.isOrigin);
+        profileTracker.keep(songInputFromCard(c), d.snapshot().path, true);
       } else {
         d.skip();
         profileTracker.skip(songInputFromCard(c), d.snapshot().path);
@@ -347,8 +382,8 @@ export function SwipeApp() {
             resolveViaSpotify: true,
           }));
           setPopularState({
-            label: `${res.title || "요즘 많이 듣는 곡"} · 기준 ${formatUpdated(res.updated)}`,
-            songs: [...popSongs, ...EXAMPLES],
+            label: `요즘 많이 듣는 곡 · Apple Music 한국 인기곡 · 기준 ${formatUpdated(res.updated)}`,
+            songs: popSongs,
           });
         } else {
           void loadExamplesFallback();
@@ -369,18 +404,6 @@ export function SwipeApp() {
     return list.filter((s) => !seen.has(s.id) && seen.add(s.id));
   }, [activeNote, examples]);
 
-  const removeNote = (id: string) => {
-    if (user) {
-      profileTracker.unkeep(id);
-      return;
-    }
-    setNote((prev) => {
-      const next = prev.filter((x) => x.id !== id);
-      saveNote(next);
-      return next;
-    });
-  };
-
   const focus = useCallback((id: string | null) => deckRef.current?.focus(id), []);
 
   return (
@@ -397,12 +420,16 @@ export function SwipeApp() {
           디비디깅
         </button>
         <div className="flex items-center gap-1.5">
-          <a
-            href="#note"
+          <button
+            type="button"
+            onClick={() => {
+              player.stop();
+              router.push("/me?tab=note");
+            }}
             className="flex min-h-[44px] items-center rounded-full px-3 text-[14px] text-[#6E6E73] hover:text-black"
           >
             디깅 노트 {activeNote.length > 0 && <span className="ml-1 text-black">{activeNote.length}</span>}
-          </a>
+          </button>
           <AuthMenu currentPath="/" />
         </div>
       </header>
@@ -521,6 +548,7 @@ export function SwipeApp() {
                   return (await deckRef.current?.digGenius(g, card.title)) ?? false;
                 }}
                 onOpenWidget={() => profileTracker.openWidget(songInputFromCard(card))}
+                keptLikes={currentKeptLikes}
               />
             )}
 
@@ -604,7 +632,13 @@ export function SwipeApp() {
             {(
               [
                 { dir: "left", label: "넘기기", key: "←", icon: X, primary: false },
-                { dir: "right", label: "담기", key: "→", icon: Bookmark, primary: true },
+                {
+                  dir: "right",
+                  label: currentKeptLikes > 0 ? "더 좋아요" : "담기",
+                  key: "→",
+                  icon: currentKeptLikes > 0 ? Heart : Bookmark,
+                  primary: true,
+                },
               ] as const
             ).map((b) => (
               <button
@@ -636,80 +670,9 @@ export function SwipeApp() {
         </main>
       )}
 
-      <NoteSection items={activeNote} signedIn={!!user} onRemove={removeNote} onStart={start} />
-
       <div className="mx-auto max-w-[960px] px-4">
         <SourceFooter light />
       </div>
     </div>
-  );
-}
-
-function NoteSection({
-  items,
-  signedIn,
-  onRemove,
-  onStart,
-}: {
-  items: NoteItem[];
-  signedIn: boolean;
-  onRemove: (id: string) => void;
-  onStart: (s: { id: string }) => void;
-}) {
-  const top = topPeople(items, 3);
-  return (
-    <section id="note" className="mx-auto mt-16 w-full max-w-[520px] scroll-mt-16 px-4">
-      <h2 className="text-[22px] font-bold tracking-[-0.03em]">디깅 노트</h2>
-      {items.length === 0 ? (
-        <p className="mt-2 text-[14px] text-[#6E6E73]">
-          {signedIn
-            ? "마음에 드는 카드를 오른쪽으로 넘기면 내 계정의 디깅 노트에 담겨요."
-            : "마음에 드는 카드를 오른쪽으로 넘기면 여기에 담겨요. 이 브라우저에만 저장돼요."}
-        </p>
-      ) : (
-        <>
-          {top.length > 0 && (
-            <p className="mt-2 text-[14px] leading-relaxed text-[#6E6E73]">
-              담은 곡에 자주 나온 사람{" "}
-              {top.map((p, i) => (
-                <span key={p.id}>
-                  {i > 0 && ", "}
-                  <span className="font-semibold text-black">{p.name}</span> {p.count}곡
-                </span>
-              ))}
-            </p>
-          )}
-          <ul className="mt-4 divide-y divide-[#EFEFEF]">
-            {items.map((it) => (
-              <li key={it.id} className="flex items-center gap-3 py-2.5">
-                <Cover
-                  releaseGroupId={it.releaseGroupId}
-                  isrc={it.isrc}
-                  fallback={it.cover}
-                  title={it.title}
-                  artist={it.artist}
-                  className="h-12 w-12 shrink-0 rounded-[2px]"
-                />
-                <button type="button" onClick={() => onStart(it)} className="min-w-0 flex-1 text-left">
-                  <span className="block truncate text-[15px] font-semibold">{it.title}</span>
-                  <span className="block truncate text-[13px] text-[#6E6E73]">
-                    {it.artist}
-                    {it.people.length ? `, ${it.people.map((p) => `${p.name} ${p.role}`).join(", ")}` : ""}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onRemove(it.id)}
-                  aria-label={`${it.title} 노트에서 지우기`}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#9A9A9E] hover:bg-[#F2F2F2] hover:text-black"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </section>
   );
 }
