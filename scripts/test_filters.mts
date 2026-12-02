@@ -21,27 +21,44 @@ import {
 import { looseSameName, mergeCredits, sameName } from "../src/lib/credits.ts";
 import { candidateNames, judge } from "../src/lib/geniusLink.ts";
 import { artistInQuery, dedupeSpotifyTracks, organizeSpotifyResults, titleIsQuery } from "../src/lib/startSearch.ts";
-import { decayPeople, filterSingerSpotifyTracks, isTransientLookupError, josaIga, personStatusNotice, WEIGHT } from "../src/lib/deck.ts";
+import {
+  decayPeople,
+  filterSingerSpotifyTracks,
+  isBlockedByKeptFilter,
+  isTransientLookupError,
+  josaIga,
+  personStatusNotice,
+  WEIGHT,
+} from "../src/lib/deck.ts";
 import { MbError } from "../src/lib/mb/client.ts";
-import { pickDeezerSearchResult, pickItunesResult } from "../src/lib/preview.ts";
+import { AudioSegmentTracker, pickDeezerSearchResult, pickItunesResult } from "../src/lib/preview.ts";
 import { pickSpotifyWidgetTrack, ProxyError } from "../src/lib/proxy.ts";
 import { songInputFromCard } from "../src/lib/profile/cardInfo.ts";
 import {
   buildCreditGraph,
   buildProfileHeadline,
+  computeEasyPeople,
   computeNetworkMetrics,
   computeTopLists,
+  dedupeAlbumCovers,
   emptyProfileState,
   mergeNoteItemsIntoProfile,
   mergeProfileStates,
+  playTrackedSince,
   profileSongsToNoteItems,
   recordKeepSong,
   recordPlaySong,
+  recordProfileSettings,
   recordSkipSong,
   recordStartSession,
   recordUnkeepSong,
   type ProfileSongInput,
 } from "../src/lib/profile/aggregate.ts";
+import {
+  buildKeptSongLookup,
+  selectMakerWorksFromIndex,
+  selectSingerTracksFromSpotify,
+} from "../src/lib/profile/personWorks.ts";
 import { isGeniusDefaultImage } from "../proxy/lib/genius.ts";
 import type { NoteItem } from "../src/lib/note.ts";
 
@@ -582,6 +599,156 @@ check(
   check("조사: Kenzie → 가", josaIga("Kenzie"), "가");
   check("조사: 황현 → 이", josaIga("황현"), "이");
   check("조사: 제휘 → 가", josaIga("제휘"), "가");
+}
+
+// ── [me-1203] likes·더 좋아요, 담은 곡 제외 설정, 패널 목록 필터·표지 중복 제거, 재생 시간 누적 ──
+{
+  // 1) likes & Top 5 정렬 (likes → 재생 시간 → 다시 듣기)
+  const song1: ProfileSongInput = {
+    id: "like-1",
+    title: "곡1",
+    artist: "가수A",
+    isrc: "KRA0001",
+    makers: [{ id: "m1", name: "작곡가1", roles: ["작곡"] }],
+    singers: [{ id: "sa", name: "가수A" }],
+  };
+  const song2: ProfileSongInput = {
+    id: "like-2",
+    title: "곡2",
+    artist: "가수B",
+    isrc: "KRA0002",
+    makers: [{ id: "m1", name: "작곡가1", roles: ["작곡"] }],
+    singers: [{ id: "sb", name: "가수B" }],
+  };
+
+  let st = emptyProfileState("u_likes", 1000);
+  st = recordKeepSong(st, song1, { addLikeIfAlreadyKept: true, at: 1100 });
+  check("처음 담기: likes = 1", st.songs["like-1"]?.likes, 1);
+  st = recordKeepSong(st, song1, { addLikeIfAlreadyKept: true, at: 1200 });
+  st = recordKeepSong(st, song1, { addLikeIfAlreadyKept: true, at: 1300 });
+  check("더 좋아요 2회: likes = 3, totals.kept는 중복 증가 없이 1", [st.songs["like-1"]?.likes, st.totals.kept, st.people["m1"]?.keptSongs], [3, 1, 1]);
+
+  st = recordKeepSong(st, song2, { addLikeIfAlreadyKept: true, at: 1400 });
+  st = recordPlaySong(st, song2, { playMs: 60_000, countPlay: true, at: 1500 });
+  // song2가 재생 시간(60s)이 더 길어도 likes=3인 song1이 Top 5 1위
+  const topByLikes = computeTopLists(st, 5);
+  check("Top 5 곡: likes(3 > 1)가 재생 시간보다 우선", topByLikes.songs.map((x) => `${x.id}:${x.likes}`), ["like-1:3", "like-2:1"]);
+
+  // 2) "이미 담은 곡도 디깅에 보여주기" 설정 및 후보 필터
+  st = recordProfileSettings(st, { showKeptInDig: false });
+  check("설정 기본 꺼짐: showKeptInDig=false", st.settings?.showKeptInDig, false);
+  const keptIds = new Set(["like-1"]);
+  const keptIsrcs = new Set(["KRA0001"]);
+  check(
+    "담은 곡 제외 설정 꺼짐(기본): ID 일치 후보 제외",
+    isBlockedByKeptFilter({ id: "like-1" }, { showKept: false, keptIds, keptIsrcs }),
+    true,
+  );
+  check(
+    "담은 곡 제외 설정 꺼짐(기본): ISRC 일치 다른 녹음도 제외",
+    isBlockedByKeptFilter({ id: "other-rec", isrc: "kra0001" }, { showKept: false, keptIds, keptIsrcs }),
+    true,
+  );
+  check(
+    "담은 곡 제외 설정 켜짐: 담은 곡도 후보 허용",
+    isBlockedByKeptFilter({ id: "like-1", isrc: "KRA0001" }, { showKept: true, keptIds, keptIsrcs }),
+    false,
+  );
+
+  // 3) 역할 필터(만든 사람 / 부른 사람 / 전체) & 쉽게 보기 같은 앨범 표지 중복 제거
+  const easyMakers = computeEasyPeople(st, 30, "maker");
+  const easySingers = computeEasyPeople(st, 30, "singer");
+  check("역할 필터(만든 사람): 작곡가1만 포함", easyMakers.map((p) => p.id), ["m1"]);
+  check("역할 필터(부른 사람): 가수A·가수B만 포함", easySingers.map((p) => p.id).sort(), ["sa", "sb"]);
+
+  const dedupedCovers = dedupeAlbumCovers([
+    { id: "s1", cover: "https://img/a.jpg", releaseGroupId: "rg-1" },
+    { id: "s2", cover: "https://img/a.jpg", releaseGroupId: "rg-2" }, // 같은 cover URL 중복
+    { id: "s3", cover: "https://img/b.jpg", releaseGroupId: "rg-1" }, // 같은 releaseGroupId 중복
+    { id: "s4", cover: "https://img/c.jpg", releaseGroupId: "rg-3" },
+  ]);
+  check("쉽게 보기 표지 띠: 같은 앨범(cover 또는 releaseGroup) 한 장만", dedupedCovers.map((x) => x.id), ["s1", "s4"]);
+
+  // 4) 패널 "다른 곡" 필터 (색인 작품 대표 녹음 & Spotify 가수 곡 + 이미 담은 곡 표시)
+  const keptLookup = buildKeptSongLookup([{ id: "like-1", title: "곡1", artist: "가수A", isrc: "KRA0001" }]);
+  const makerOthers = selectMakerWorksFromIndex(
+    [
+      { wid: "w1", code: "C", work: { t: "곡1", c: [], r: { id: "like-1", t: "곡1", a: "가수A", i: "KRA0001" } } },
+      { wid: "w2", code: "C", work: { t: "새노래 (Inst.)", c: [], r: { id: "r-inst", t: "새노래 (Inst.)", a: "가수A" } } },
+      { wid: "w3", code: "O", work: { t: "비핵심역할곡", c: [], r: { id: "r-other", t: "비핵심역할곡", a: "가수A" } } },
+      { wid: "w4", code: "L", work: { t: "새노래", c: [], r: { id: "r-new", t: "새노래", a: "가수A", i: "KRA0099" } } },
+    ],
+    keptLookup,
+    20,
+  );
+  check(
+    "패널 만든 사람 다른 곡: 반주·비핵심 제외, 이미 담은 곡 표시",
+    makerOthers.map((x) => `${x.id}:${x.alreadyKept}`),
+    ["like-1:true", "r-new:false"],
+  );
+
+  const singerOthers = selectSingerTracksFromSpotify(
+    [
+      { id: "t1", name: "곡1", duration_ms: 200_000, artists: [{ id: "sp-a", name: "가수A" }], album: { name: "A", release_date: "2024-01-01", image: null }, isrc: "KRA0001" },
+      { id: "t2", name: "곡1 (Inst.)", duration_ms: 200_000, artists: [{ id: "sp-a", name: "가수A" }], album: { name: "A", release_date: "2024-01-01", image: null }, isrc: "KRA0002" },
+      { id: "t3", name: "남의곡", duration_ms: 200_000, artists: [{ id: "sp-other", name: "다른가수" }], album: { name: "B", release_date: "2024-01-01", image: null }, isrc: "KRA0003" },
+      { id: "t4", name: "신곡", duration_ms: 210_000, artists: [{ id: "sp-a", name: "가수A" }], album: { name: "C", release_date: "2024-05-01", image: null }, isrc: "KRA0004" },
+    ],
+    "가수A",
+    keptLookup,
+    { spotifyArtistId: "sp-a", limit: 20 },
+  );
+  check(
+    "패널 가수 다른 곡: 가수ID 불일치·반주 제외, 이미 담은 곡 표시",
+    singerOthers.map((x) => `${x.id}:${x.alreadyKept}`),
+    ["sp:t1:true", "sp:t4:false"],
+  );
+
+  // 5) 재생 시간 누적 점검 (중간 버퍼링 playing 재발생, 일시정지, 탭 숨김 checkpoint, 끝까지 재생 ended)
+  const events: Array<{ key: string; ms: number; first: boolean }> = [];
+  const tracker = new AudioSegmentTracker((key, ms, first) => events.push({ key, ms, first }));
+
+  // 시나리오 A: 0초에 시작 → 25초에 버퍼링 후 playing 재발생 → 30초에 ended (기존엔 앞 25초가 날아가 5초만 남던 버그)
+  tracker.startOrResume("song-30s", 0, 1000);
+  tracker.updateTime("song-30s", 25);
+  tracker.startOrResume("song-30s", 25, 26_000); // 중간 playing 재발생!
+  tracker.updateTime("song-30s", 30);
+  tracker.flush(30, 31_000); // ended 시점(또는 카드 넘김)
+  tracker.resetPlayCount();
+  const sumA = events.filter((e) => e.key === "song-30s").reduce((s, e) => s + e.ms, 0);
+  const firstCountA = events.filter((e) => e.key === "song-30s" && e.first).length;
+  check("재생 시간 누적: 중간 버퍼링(25s) 후 끝까지 재생(30s)해도 30,000ms 전부 합산", sumA, 30_000);
+  check("재생 횟수: 한 번 재생 중 두 구간으로 나뉘어도 plays 증가는 1회", firstCountA, 1);
+
+  // 시나리오 B: 끝까지 들은 뒤 다시 재생 → 탭 숨김(checkpoint 12s) → 이어서 듣고 카드 넘김(flush 20s)
+  tracker.startOrResume("song-30s", 0, 40_000);
+  tracker.updateTime("song-30s", 12);
+  tracker.checkpoint(12, 52_000); // 탭 숨김 시 중간 정산
+  tracker.updateTime("song-30s", 20);
+  tracker.flush(20, 60_000); // 카드 넘김(stop)
+  const totalAfterReplay = events.filter((e) => e.key === "song-30s").reduce((s, e) => s + e.ms, 0);
+  const totalPlays = events.filter((e) => e.key === "song-30s" && e.first).length;
+  check("재생 시간 누적: 재재생 + 탭 숨김(12s) + 넘김(8s) 합산 = 총 50,000ms", totalAfterReplay, 50_000);
+  check("다시 듣기 횟수: 끝까지 들은 뒤 재재생 시 plays=2", totalPlays, 2);
+
+  // 프로필 상태에 누적 반영 확인 (songs.playMs, totals.playMs, people.playMs)
+  let playState = emptyProfileState("u_play", Date.UTC(2026, 11, 2));
+  playState = mergeNoteItemsIntoProfile(
+    playState,
+    [{ id: "old-note", title: "예전노트곡", artist: "가수X", people: [{ id: "mx", name: "작곡X", role: "작곡" }], addedAt: 1000 }],
+    { now: Date.UTC(2026, 11, 2) },
+  ).state;
+  check("예전 노트 병합 곡: fromLegacyNote=true, playMs=0", [playState.songs["old-note"]?.fromLegacyNote, playState.totals.playMs], [true, 0]);
+  check("재생 기록 시점 안내: legacyNoPlayCount=1", playTrackedSince(playState).legacyNoPlayCount, 1);
+
+  for (const ev of events.filter((e) => e.key === "song-30s")) {
+    playState = recordPlaySong(playState, song1, { playMs: ev.ms, countPlay: ev.first, at: Date.UTC(2026, 11, 3) });
+  }
+  check("프로필 playMs 누적: songs.playMs=50000, totals.playMs=50000, people.playMs=50000", [
+    playState.songs["like-1"]?.playMs,
+    playState.totals.playMs,
+    playState.people["m1"]?.playMs,
+  ], [50_000, 50_000, 50_000]);
 }
 
 console.log(`${passed} passed, ${failed} failed`);
