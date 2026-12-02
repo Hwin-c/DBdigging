@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import type { AudioFeatures } from "@/lib/audio";
 import {
   PERFORMER_ROLE,
-  reasonText,
+  josaIga,
   simLevel,
   soundDiff,
   spotifyIdOf,
@@ -88,71 +88,80 @@ function Sleeve({
   );
 }
 
-/**
- * 이유 문장 묶기: 같은 역할·같은 출처(시작 곡과 같은 역할, 같은 담은 곡에서 만남)인 이유는 한 줄로.
- * 예: "Kenzie 작곡 · 시작 곡과 같은 작곡" + "JSONG 작곡 · 시작 곡과 같은 작곡" → "Kenzie·JSONG 작곡 · 시작 곡과 같은 작곡"
- */
-function groupVias(vias: Via[]): Via[][] {
-  const groups = new Map<string, Via[]>();
-  const seen = new Set<string>();
-  for (const v of vias) {
-    if (seen.has(v.personId)) continue; // 같은 사람이 두 번 들어온 경우
-    seen.add(v.personId);
-    const key = `${v.role}|${v.originRole}|${v.fromTitle ?? ""}`;
-    groups.set(key, [...(groups.get(key) ?? []), v]);
-  }
-  return [...groups.values()];
-}
+const ROLE_NOUN: Record<string, string> = {
+  작곡: "작곡가",
+  작사: "작사가",
+  "작사·작곡": "작사·작곡가",
+  편곡: "편곡가",
+  프로듀서: "프로듀서",
+};
 
-/** 이유 문장 (묶인 사람들). 이름은 눌러서 집중할 수 있는 버튼 */
-function Reason({
+/**
+ * 제목 위 한 줄 이유 문장:
+ * - 시작 곡: "시작 곡"
+ * - 시작 곡 인물: "{시작 곡}의 작곡가 {이름}이 만든 곡"
+ * - 담은 곡 인물: "{담은 곡}에서 만난 {이름}이 만든 곡"
+ * - 가수 축: "{담은 곡}에서 만난 {가수}이 부른 다른 곡" 또는 "{시작 곡}의 가수 {가수}이 부른 다른 곡"
+ * 사람 이름은 눌러서 집중 가능.
+ */
+function ReasonLine({
   vias,
-  isOrigin,
+  baseTitle,
+  contrast,
   focusId,
   onFocus,
 }: {
   vias: Via[];
-  isOrigin?: boolean;
+  baseTitle?: string;
+  contrast?: boolean;
   focusId: string | null;
   onFocus: (id: string) => void;
 }) {
-  // 조사는 마지막 이름에 맞춘다 ("Kenzie·no2zcat이")
-  const last = vias[vias.length - 1];
-  const text = reasonText(last, isOrigin);
-  const prefix = last.fromTitle && !isOrigin ? `${last.fromTitle}에서 만난 ` : "";
-  const i = text.indexOf(last.name, prefix.length);
-  const names = vias.map((v, k) => {
-    const focused = focusId === v.personId;
-    return (
-      <span key={v.personId}>
-        {k > 0 && "·"}
-        <button
-          type="button"
-          onClick={() => onFocus(v.personId)}
-          aria-pressed={focused}
-          title={focused ? `${v.name} 집중 해제` : `${v.name}에게 집중`}
-          className={clsx(
-            "rounded-full font-semibold underline decoration-[#C4C4C8] underline-offset-[3px] hover:decoration-black",
-            focused && "bg-black px-1.5 text-white no-underline",
-          )}
-        >
-          {v.name}
-        </button>
-      </span>
-    );
-  });
+  if (!vias.length) return null;
+  // 같은 출처·역할로 묶인 첫 그룹을 대표 이유로 표시 (이름이 여럿이면 · 로 잇는다)
+  const first = vias[0];
+  const sameGroup = vias.filter(
+    (v, idx, arr) =>
+      arr.findIndex((x) => x.personId === v.personId) === idx &&
+      v.role === first.role &&
+      (v.fromTitle ?? "") === (first.fromTitle ?? ""),
+  );
+  const last = sameGroup[sameGroup.length - 1];
+  const isPerformer = first.role === PERFORMER_ROLE;
+  const srcTitle = first.fromTitle || baseTitle || "시작 곡";
+  const prefix = first.fromTitle
+    ? `${first.fromTitle}에서 만난 `
+    : isPerformer
+      ? `${srcTitle}의 가수 `
+      : `${srcTitle}의 ${ROLE_NOUN[first.originRole] ?? first.originRole} `;
+  const suffix = isPerformer ? `${josaIga(last.name)} 부른 다른 곡` : `${josaIga(last.name)} 만든 곡`;
+
   return (
-    <span className="inline-block rounded-full border border-[#E5E5E5] px-3 py-1.5 text-[13px] leading-[1.6] text-black">
-      {i >= 0 ? (
-        <>
-          {text.slice(0, i)}
-          {names}
-          {text.slice(i + last.name.length)}
-        </>
-      ) : (
-        text
-      )}
-    </span>
+    <p className="mb-1.5 text-[13px] leading-snug text-[#6E6E73]">
+      {prefix}
+      {sameGroup.map((v, k) => {
+        const focused = focusId === v.personId;
+        return (
+          <span key={v.personId}>
+            {k > 0 && "·"}
+            <button
+              type="button"
+              onClick={() => onFocus(v.personId)}
+              aria-pressed={focused}
+              title={focused ? `${v.name} 집중 해제` : `${v.name}에게 집중`}
+              className={clsx(
+                "rounded-full font-semibold text-black underline decoration-[#C4C4C8] underline-offset-[3px] hover:decoration-black",
+                focused && "bg-black px-1.5 py-0.5 text-white no-underline",
+              )}
+            >
+              {v.name}
+            </button>
+          </span>
+        );
+      })}
+      {suffix}
+      {contrast && <span className="ml-1.5 text-[12px] font-medium text-black">· 다른 분위기</span>}
+    </p>
   );
 }
 
@@ -287,12 +296,22 @@ export function SwipeCard({
   const [spotifyLoading, setSpotifyLoading] = useState(false);
   const openSpotify = async () => {
     player.stop(); // 기존 미리듣기는 멈춘다
-    if (!spotifyOpen) onOpenWidget?.();
+    const wasOpen = spotifyOpen;
     setSpotifyOpen(true);
-    if (spotifyId !== undefined) return;
+    if (spotifyId !== undefined) {
+      if (!wasOpen && spotifyId) onOpenWidget?.();
+      return;
+    }
     setSpotifyLoading(true);
     try {
-      setSpotifyId(await spotifyTrackFor({ isrc: card.isrc, title: card.title, artist: card.artist }));
+      const id = await spotifyTrackFor({
+        isrc: card.isrc,
+        title: card.title,
+        artist: card.artist,
+        artistAliases: card.artistNames,
+      });
+      setSpotifyId(id);
+      if (id) onOpenWidget?.();
     } catch {
       setSpotifyId(null);
     } finally {
@@ -308,7 +327,8 @@ export function SwipeCard({
     card.preview?.source === "itunes" && card.preview.link ? card.preview.link : `https://music.apple.com/search?term=${q}`;
   // 가수 칩: "IU feat. DEAN" → IU, DEAN (artist-credit 기준, 그룹명 안의 &는 나누지 않음)
   const singers = artistChips(card.artist, { credits: card.artistNames, count: card.artistCount });
-  const reasonGroups = groupVias(card.via);
+  // 이 카드를 데려온 연결 인물 ID (시작 곡 자체는 강조하지 않음)
+  const connectedIds = new Set(card.isOrigin ? [] : card.via.map((v) => v.personId));
 
   return (
     <article
@@ -325,6 +345,18 @@ export function SwipeCard({
       </div>
 
       <div className="mx-auto mt-5 w-full max-w-[340px] md:mt-7 md:w-[78%]">
+        {card.isOrigin ? (
+          <p className="mb-1 text-[12px] font-semibold tracking-[-0.01em] text-[#6E6E73]">시작 곡</p>
+        ) : (
+          <ReasonLine
+            vias={card.via}
+            baseTitle={baseTitle}
+            contrast={card.contrast}
+            focusId={focusId}
+            onFocus={onFocus}
+          />
+        )}
+
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
             <h2 className="break-words text-[26px] font-bold leading-[1.15] tracking-[-0.03em] text-black">
@@ -350,43 +382,48 @@ export function SwipeCard({
           </button>
         </div>
 
-        <ul className="mt-4 flex flex-wrap gap-1.5">
-          {card.isOrigin && (
-            <li className="rounded-full bg-black px-3 py-1.5 text-[13px] text-white">시작 곡</li>
-          )}
-          {card.contrast && (
-            <li className="rounded-full bg-black px-3 py-1.5 text-[13px] text-white">같은 사람, 다른 분위기</li>
-          )}
-          {reasonGroups.map((g) => (
-            <li key={g.map((v) => v.personId).join("|")}>
-              <Reason vias={g} isOrigin={card.isOrigin} focusId={focusId} onFocus={onFocus} />
-            </li>
-          ))}
-        </ul>
-
         <section aria-label="이 곡을 만든 사람" className="mt-4">
           <h3 className="text-[12px] text-[#9A9A9E]">이 곡을 만든 사람</h3>
           <ul className="mt-1.5 flex flex-wrap gap-1.5">
-            {merged.mb.map(({ person: p }) => (
-              <li key={p.personId} className="max-w-full">
-                <button
-                  type="button"
-                  onClick={() => onDig(p)}
-                  aria-pressed={focusId === p.personId}
-                  title={focusId === p.personId ? `${p.name} (${p.role}) · 집중 해제` : `${p.name} (${p.role}) · 이 사람으로 파기`}
-                  className={clsx(
-                    "inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
-                    focusId === p.personId ? "border-black bg-black text-white" : "border-[#E5E5E5] text-black hover:border-black",
-                  )}
-                >
-                  <span className="max-w-[150px] truncate">{p.name}</span>
-                  <span className={clsx("shrink-0", focusId === p.personId ? "text-[#D4D4D4]" : "text-[#9A9A9E]")}>{p.role}</span>
-                </button>
-              </li>
-            ))}
+            {merged.mb.map(({ person: p }) => {
+              const focused = focusId === p.personId;
+              const connected = connectedIds.has(p.personId);
+              return (
+                <li key={p.personId} className="max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => onDig(p)}
+                    aria-pressed={focused}
+                    title={focused ? `${p.name} (${p.role}) · 집중 해제` : `${p.name} (${p.role}) · 이 사람으로 파기`}
+                    className={clsx(
+                      "inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
+                      focused
+                        ? "border-black bg-black text-white"
+                        : connected
+                          ? "border-black bg-white font-medium text-black"
+                          : "border-[#E5E5E5] text-black hover:border-black",
+                    )}
+                  >
+                    <span className="max-w-[150px] truncate">{p.name}</span>
+                    <span className={clsx("shrink-0", focused ? "text-[#D4D4D4]" : "text-[#9A9A9E]")}>{p.role}</span>
+                    {connected && (
+                      <span
+                        className={clsx(
+                          "ml-0.5 shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none",
+                          focused ? "bg-white text-black" : "bg-black text-white",
+                        )}
+                      >
+                        연결
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
             {visibleGenius.map((g) => {
               const linked = linkedNow(g.name);
               const on = !!linked && focusId === linked.personId;
+              const connected = !!linked && connectedIds.has(linked.personId);
               const roleText = g.roles.join("·");
               return (
                 <li key={`g-${g.name}`} className="inline-flex max-w-full items-center gap-0.5">
@@ -399,11 +436,25 @@ export function SwipeCard({
                       title={`${g.name} (${roleText}) · Genius 크레딧, MusicBrainz 인물과 연결됨`}
                       className={clsx(
                         "inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
-                        on ? "border-black bg-black text-white" : "border-[#B4B4B8] text-black hover:border-black",
+                        on
+                          ? "border-black bg-black text-white"
+                          : connected
+                            ? "border-black bg-white font-medium text-black"
+                            : "border-[#B4B4B8] text-black hover:border-black",
                       )}
                     >
                       <span className="max-w-[150px] truncate">{g.name}</span>
                       <span className={clsx("shrink-0", on ? "text-[#D4D4D4]" : "text-[#9A9A9E]")}>{roleText}</span>
+                      {connected && (
+                        <span
+                          className={clsx(
+                            "ml-0.5 shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none",
+                            on ? "bg-white text-black" : "bg-black text-white",
+                          )}
+                        >
+                          연결
+                        </span>
+                      )}
                     </button>
                   ) : (
                     // 아직 연결 전·연결 실패: 누르면 MusicBrainz 인물 찾기 → 찾으면 그 사람으로 파기
@@ -447,7 +498,9 @@ export function SwipeCard({
               </li>
             )}
             {singers.map((name, i) => {
-              const on = !!focusId && focusId === (card.artistIds?.[i] ?? (i === 0 ? card.primaryArtist : undefined));
+              const sid = card.artistIds?.[i] ?? (i === 0 ? card.primaryArtist : undefined);
+              const on = !!focusId && focusId === sid;
+              const connected = !!sid && connectedIds.has(sid);
               return (
                 <li key={`${name}-${i}`} className="max-w-full">
                   <button
@@ -457,11 +510,25 @@ export function SwipeCard({
                     title={`${name} (가수) · 부른 다른 곡 파기`}
                     className={clsx(
                       "inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
-                      on ? "border-black bg-black text-white" : "border-[#E5E5E5] text-black hover:border-black",
+                      on
+                        ? "border-black bg-black text-white"
+                        : connected
+                          ? "border-black bg-white font-medium text-black"
+                          : "border-[#E5E5E5] text-black hover:border-black",
                     )}
                   >
                     <span className="max-w-[150px] truncate">{name}</span>
                     <span className={clsx("shrink-0", on ? "text-[#D4D4D4]" : "text-[#9A9A9E]")}>가수</span>
+                    {connected && (
+                      <span
+                        className={clsx(
+                          "ml-0.5 shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none",
+                          on ? "bg-white text-black" : "bg-black text-white",
+                        )}
+                      >
+                        연결
+                      </span>
+                    )}
                   </button>
                 </li>
               );
