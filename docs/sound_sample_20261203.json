@@ -1,0 +1,2226 @@
+{
+  "seed": 20261203,
+  "sampleCount": 220,
+  "pairCount": 2000,
+  "distPercentiles": {
+    "p10": 0.1811,
+    "p20": 0.2342,
+    "p50": 0.3526,
+    "p80": 0.5129,
+    "min": 0.0175,
+    "max": 0.7518,
+    "mean": 0.3698
+  },
+  "simPercentiles": {
+    "p10_dist_sim": 0.8189,
+    "p20_dist_sim": 0.7658,
+    "p50_dist_sim": 0.6474,
+    "p80_dist_sim": 0.4871
+  },
+  "absDiffMedian": {
+    "energy": 0.3,
+    "acousticness": 0.3635
+  },
+  "songs": [
+    {
+      "isrc": "DED832001262",
+      "title": "Rise Without Chains",
+      "artist": "Helloween",
+      "energy": 0.954,
+      "valence": 0.146,
+      "danceability": 0.418,
+      "acousticness": 0.0000103,
+      "tempo": 134.99
+    },
+    {
+      "isrc": "USRC19004395",
+      "title": "Cherry Red",
+      "artist": "Lita Ford",
+      "energy": 0.706,
+      "valence": 0.521,
+      "danceability": 0.431,
+      "acousticness": 0.0038,
+      "tempo": 174.351
+    },
+    {
+      "isrc": "GBBDZ1629367",
+      "title": "Suite no. 11 in C major: IV. Courante",
+      "artist": "Gilbert Rowland",
+      "energy": 0.334,
+      "valence": 0.812,
+      "danceability": 0.271,
+      "acousticness": 0.931,
+      "tempo": 133.364
+    },
+    {
+      "isrc": "FIP9F2300005",
+      "title": "The Sea of Night",
+      "artist": "Old Gods of Asgard",
+      "energy": 0.715,
+      "valence": 0.233,
+      "danceability": 0.302,
+      "acousticness": 0.0024,
+      "tempo": 107.634
+    },
+    {
+      "isrc": "TCAFC2052688",
+      "title": "Field of Souls",
+      "artist": "Darren Korb",
+      "energy": 0.813,
+      "valence": 0.53,
+      "danceability": 0.63,
+      "acousticness": 0.00455,
+      "tempo": 134.004
+    },
+    {
+      "isrc": "USWR60500316",
+      "title": "No One Like You",
+      "artist": "BarlowGirl",
+      "energy": 0.932,
+      "valence": 0.449,
+      "danceability": 0.485,
+      "acousticness": 0.000699,
+      "tempo": 189.901
+    },
+    {
+      "isrc": "USSM11501876",
+      "title": "Open Season",
+      "artist": "Exodus",
+      "energy": 0.956,
+      "valence": 0.294,
+      "danceability": 0.3,
+      "acousticness": 0.00125,
+      "tempo": 109.57
+    },
+    {
+      "isrc": "GBTDG1301399",
+      "title": "Compound",
+      "artist": "Dom Kane",
+      "energy": 0.789,
+      "valence": 0.0391,
+      "danceability": 0.801,
+      "acousticness": 0.0000649,
+      "tempo": 122
+    },
+    {
+      "isrc": "GBCQV1600083",
+      "title": "Pale Flag",
+      "artist": "Katatonia",
+      "energy": 0.387,
+      "valence": 0.0391,
+      "danceability": 0.608,
+      "acousticness": 0.165,
+      "tempo": 99.951
+    },
+    {
+      "isrc": "GB3741500005",
+      "title": "A Wooden Fish on Wheels",
+      "artist": "Cardiacs",
+      "energy": 0.903,
+      "valence": 0.755,
+      "danceability": 0.412,
+      "acousticness": 0.000999,
+      "tempo": 156.508
+    },
+    {
+      "isrc": "USC4R1806478",
+      "title": "The Movie Song",
+      "artist": "The Record Company",
+      "energy": 0.819,
+      "valence": 0.518,
+      "danceability": 0.436,
+      "acousticness": 0.00813,
+      "tempo": 131.944
+    },
+    {
+      "isrc": "DETL61609733",
+      "title": "Es war das letzte Mal",
+      "artist": "Peter Alexander",
+      "energy": 0.309,
+      "valence": 0.608,
+      "danceability": 0.543,
+      "acousticness": 0.638,
+      "tempo": 119.283
+    },
+    {
+      "isrc": "GBCEL1200218",
+      "title": "USA I: Is a Monster",
+      "artist": "Dan Deacon",
+      "energy": 0.905,
+      "valence": 0.04,
+      "danceability": 0.32,
+      "acousticness": 0.0394,
+      "tempo": 145.016
+    },
+    {
+      "isrc": "USNCB1216605",
+      "title": "White Galactic One",
+      "artist": "Lotus Plaza",
+      "energy": 0.92,
+      "valence": 0.601,
+      "danceability": 0.391,
+      "acousticness": 0.000262,
+      "tempo": 124.845
+    },
+    {
+      "isrc": "USUM72006219",
+      "title": "Rock City Boogie",
+      "artist": "Tennessee Ernie & The Dinning Sisters with Cliffie Stone's Music",
+      "energy": 0.657,
+      "valence": 0.855,
+      "danceability": 0.681,
+      "acousticness": 0.936,
+      "tempo": 163.33
+    },
+    {
+      "isrc": "GBAKR2052409",
+      "title": "Te Deum in C",
+      "artist": "The Cambridge Singers, Wayne Marshall, John Rutter",
+      "energy": 0.2,
+      "valence": 0.0398,
+      "danceability": 0.113,
+      "acousticness": 0.961,
+      "tempo": 79.813
+    },
+    {
+      "isrc": "GBDHC0921201",
+      "title": "Animae Partus (“I Am”)",
+      "artist": "Pain of Salvation",
+      "energy": 0.347,
+      "valence": 0.114,
+      "danceability": 0.415,
+      "acousticness": 0.487,
+      "tempo": 96.365
+    },
+    {
+      "isrc": "JPPC09320120",
+      "title": "突然の電話",
+      "artist": "真璃子",
+      "energy": 0.769,
+      "valence": 0.56,
+      "danceability": 0.688,
+      "acousticness": 0.0518,
+      "tempo": 116.139
+    },
+    {
+      "isrc": "TCJPT2250851",
+      "title": "おかえり、戻りガツオ",
+      "artist": "sumeshiii a.k.a.バーチャルお寿司",
+      "energy": 0.538,
+      "valence": 0.414,
+      "danceability": 0.509,
+      "acousticness": 0.0279,
+      "tempo": 74
+    },
+    {
+      "isrc": "USSB24900276",
+      "title": "I Want Fireworks",
+      "artist": "Pointer Sisters",
+      "energy": 0.573,
+      "valence": 0.517,
+      "danceability": 0.467,
+      "acousticness": 0.521,
+      "tempo": 180.952
+    },
+    {
+      "isrc": "US43C1610229",
+      "title": "Burn Them All",
+      "artist": "William Morris & Hex",
+      "energy": 0.64,
+      "valence": 0.14,
+      "danceability": 0.507,
+      "acousticness": 0.00416,
+      "tempo": 118.056
+    },
+    {
+      "isrc": "INS170100024",
+      "title": "You Are My Soniya",
+      "artist": "Alka Yagnik & Sonu Nigam",
+      "energy": 0.785,
+      "valence": 0.786,
+      "danceability": 0.853,
+      "acousticness": 0.29,
+      "tempo": 106.046
+    },
+    {
+      "isrc": "USWB19800994",
+      "title": "Stem",
+      "artist": "Static‐X",
+      "energy": 0.952,
+      "valence": 0.242,
+      "danceability": 0.495,
+      "acousticness": 0.00105,
+      "tempo": 79.103
+    },
+    {
+      "isrc": "HKI191935101",
+      "title": "13 Variations on “Es war einmal ein alter Mann”, WoO 66",
+      "artist": "Sergio Gallo",
+      "energy": 0.045,
+      "valence": 0.282,
+      "danceability": 0.377,
+      "acousticness": 0.994,
+      "tempo": 99.818
+    },
+    {
+      "isrc": "JPX300517620",
+      "title": "EVENT : FINALE",
+      "artist": "Yutaka Minobe",
+      "energy": 0.363,
+      "valence": 0.0327,
+      "danceability": 0.208,
+      "acousticness": 0.404,
+      "tempo": 86.923
+    },
+    {
+      "isrc": "CAGWA2000033",
+      "title": "Dancing Chaman",
+      "artist": "Lab’s Cloud",
+      "energy": 0.721,
+      "valence": 0.0338,
+      "danceability": 0.729,
+      "acousticness": 0.0104,
+      "tempo": 110.002
+    },
+    {
+      "isrc": "BGA471812758",
+      "title": "Happy to Sad (ambient)",
+      "artist": "Gabriel Brosteanu",
+      "energy": 0.17,
+      "valence": 0.0459,
+      "danceability": 0.102,
+      "acousticness": 0.924,
+      "tempo": 169.023
+    },
+    {
+      "isrc": "GBKQU2099322",
+      "title": "Childhood Home",
+      "artist": "dryhope",
+      "energy": 0.155,
+      "valence": 0.202,
+      "danceability": 0.77,
+      "acousticness": 0.202,
+      "tempo": 82.991
+    },
+    {
+      "isrc": "JPD601400551",
+      "title": "Gone",
+      "artist": "やまだ豊",
+      "energy": 0.207,
+      "valence": 0.157,
+      "danceability": 0.558,
+      "acousticness": 0.959,
+      "tempo": 71.972
+    },
+    {
+      "isrc": "USMBR1208846",
+      "title": "The Carbon Stampede",
+      "artist": "Cattle Decapitation",
+      "energy": 0.96,
+      "valence": 0.14,
+      "danceability": 0.298,
+      "acousticness": 0.000142,
+      "tempo": 145.093
+    },
+    {
+      "isrc": "JPTA07920040",
+      "title": "真夏の夜の夢",
+      "artist": "野口五郎",
+      "energy": 0.825,
+      "valence": 0.747,
+      "danceability": 0.677,
+      "acousticness": 0.0248,
+      "tempo": 149.799
+    },
+    {
+      "isrc": "GBETG0700049",
+      "title": "Rebecca You",
+      "artist": "The Coral",
+      "energy": 0.646,
+      "valence": 0.569,
+      "danceability": 0.431,
+      "acousticness": 0.0971,
+      "tempo": 145.837
+    },
+    {
+      "isrc": "USUM71510978",
+      "title": "Darkside / Gone",
+      "artist": "Dr. Dre feat. King Mez, Marsha Ambrosius & Kendrick Lamar",
+      "energy": 0.782,
+      "valence": 0.59,
+      "danceability": 0.667,
+      "acousticness": 0.0125,
+      "tempo": 80.487
+    },
+    {
+      "isrc": "USCN10701006",
+      "title": "You Can’t Make a Heel Toe the Mark",
+      "artist": "Wanda Jackson",
+      "energy": 0.561,
+      "valence": 0.855,
+      "danceability": 0.662,
+      "acousticness": 0.551,
+      "tempo": 105.502
+    },
+    {
+      "isrc": "USANG2280645",
+      "title": "noire",
+      "artist": "pikaa",
+      "energy": 0.136,
+      "valence": 0.395,
+      "danceability": 0.759,
+      "acousticness": 0.68,
+      "tempo": 77.998
+    },
+    {
+      "isrc": "USSM11200136",
+      "title": "Sarcasms, Op. 17: II. Allegro rubato",
+      "artist": "Barbara Nissman",
+      "energy": 0.22,
+      "valence": 0.319,
+      "danceability": 0.621,
+      "acousticness": 0.971,
+      "tempo": 111.375
+    },
+    {
+      "isrc": "USSM19806497",
+      "title": "Rollin' Stoned",
+      "artist": "Great White",
+      "energy": 0.886,
+      "valence": 0.567,
+      "danceability": 0.59,
+      "acousticness": 0.00079,
+      "tempo": 133.34
+    },
+    {
+      "isrc": "USMO17000273",
+      "title": "Ungena za Ulimwengu (Unite the World)",
+      "artist": "The Temptations",
+      "energy": 0.751,
+      "valence": 0.917,
+      "danceability": 0.67,
+      "acousticness": 0.35,
+      "tempo": 121.426
+    },
+    {
+      "isrc": "USANG2233415",
+      "title": "Textures",
+      "artist": "O. Cas",
+      "energy": 0.18,
+      "valence": 0.0727,
+      "danceability": 0.773,
+      "acousticness": 0.757,
+      "tempo": 104.005
+    },
+    {
+      "isrc": "JPG202124509",
+      "title": "Quinze Improvisations : No. 1. en si mineur",
+      "artist": "Makiko Suzumura",
+      "energy": 0.134,
+      "valence": 0.307,
+      "danceability": 0.435,
+      "acousticness": 0.985,
+      "tempo": 79.227
+    },
+    {
+      "isrc": "ITQ001200017",
+      "title": "Lucciole",
+      "artist": "Annalisa",
+      "energy": 0.784,
+      "valence": 0.591,
+      "danceability": 0.616,
+      "acousticness": 0.0425,
+      "tempo": 132.994
+    },
+    {
+      "isrc": "USCM51200125",
+      "title": "Automatic",
+      "artist": "Nicki Minaj",
+      "energy": 0.767,
+      "valence": 0.636,
+      "danceability": 0.735,
+      "acousticness": 0.107,
+      "tempo": 128.019
+    },
+    {
+      "isrc": "USWB10202172",
+      "title": "Pandemonium",
+      "artist": "The Time",
+      "energy": 0.969,
+      "valence": 0.578,
+      "danceability": 0.622,
+      "acousticness": 0.0103,
+      "tempo": 118.813
+    },
+    {
+      "isrc": "NL1LE2102503",
+      "title": "Just to Make Sure",
+      "artist": "Taro",
+      "energy": 0.201,
+      "valence": 0.247,
+      "danceability": 0.707,
+      "acousticness": 0.878,
+      "tempo": 74.608
+    },
+    {
+      "isrc": "JPVI09204560",
+      "title": "プレイ・ボーイ",
+      "artist": "荻野目洋子",
+      "energy": 0.993,
+      "valence": 0.445,
+      "danceability": 0.521,
+      "acousticness": 0.0371,
+      "tempo": 174.965
+    },
+    {
+      "isrc": "JPCO02117910",
+      "title": "運命に抗う苦悩",
+      "artist": "佐橋俊彦",
+      "energy": 0.251,
+      "valence": 0.0394,
+      "danceability": 0.181,
+      "acousticness": 0.913,
+      "tempo": 77.434
+    },
+    {
+      "isrc": "CH1081600142",
+      "title": "Warum syt dir so truurig?",
+      "artist": "Steff la Cheffe",
+      "energy": 0.44,
+      "valence": 0.316,
+      "danceability": 0.535,
+      "acousticness": 0.217,
+      "tempo": 126.365
+    },
+    {
+      "isrc": "JPVI01412360",
+      "title": "モモキュンソード",
+      "artist": "千菅春香",
+      "energy": 0.895,
+      "valence": 0.801,
+      "danceability": 0.741,
+      "acousticness": 0.0714,
+      "tempo": 134.005
+    },
+    {
+      "isrc": "FR8V40600004",
+      "title": "Le Cul entre deux chaises",
+      "artist": "Mademoiselle K",
+      "energy": 0.819,
+      "valence": 0.411,
+      "danceability": 0.569,
+      "acousticness": 0.506,
+      "tempo": 99.535
+    },
+    {
+      "isrc": "GBLWD9609703",
+      "title": "I’m Seventeen Come Sunday",
+      "artist": "City of London Sinfonia, The Joyful Company of Singers, Richard Hickox",
+      "energy": 0.315,
+      "valence": 0.832,
+      "danceability": 0.524,
+      "acousticness": 0.993,
+      "tempo": 111.46
+    },
+    {
+      "isrc": "GBHWV0901186",
+      "title": "I Love Jesus",
+      "artist": "Tim Minchin",
+      "energy": 0.349,
+      "valence": 0.297,
+      "danceability": 0.357,
+      "acousticness": 0.767,
+      "tempo": 113.398
+    },
+    {
+      "isrc": "SEAEI9602060",
+      "title": "Concerto no. 12, op. 52: Allegro molto",
+      "artist": "Christian Lindberg, Aalborg Symphony Orchestra, Owain Arwel Hughes",
+      "energy": 0.159,
+      "valence": 0.277,
+      "danceability": 0.425,
+      "acousticness": 0.969,
+      "tempo": 108.155
+    },
+    {
+      "isrc": "GB5H51800018",
+      "title": "The Black Hole (Excerpt)",
+      "artist": "Stuart A. Staples",
+      "energy": 0.00318,
+      "valence": 0.0279,
+      "danceability": 0.173,
+      "acousticness": 0.95,
+      "tempo": 68.793
+    },
+    {
+      "isrc": "JPU901601034",
+      "title": "Happy Gate",
+      "artist": "Little Glee Monster",
+      "energy": 0.87,
+      "valence": 0.723,
+      "danceability": 0.731,
+      "acousticness": 0.557,
+      "tempo": 126.003
+    },
+    {
+      "isrc": "SEAEK9916140",
+      "title": "Suite for Two Violins and Piano, op. 71: I. Allegro energico",
+      "artist": "Ilya Gringolts, Alexandr Bulov",
+      "energy": 0.115,
+      "valence": 0.205,
+      "danceability": 0.196,
+      "acousticness": 0.984,
+      "tempo": 75.051
+    },
+    {
+      "isrc": "USRDG0214847",
+      "title": "Prince Igor: March",
+      "artist": "National Philharmonic Orchestra, Charles Gerhardt",
+      "energy": 0.32,
+      "valence": 0.236,
+      "danceability": 0.485,
+      "acousticness": 0.64,
+      "tempo": 125.109
+    },
+    {
+      "isrc": "USCW62119510",
+      "title": "Search for Utopia II",
+      "artist": "Robert Slap",
+      "energy": 0.257,
+      "valence": 0.0572,
+      "danceability": 0.412,
+      "acousticness": 0.323,
+      "tempo": 121.217
+    },
+    {
+      "isrc": "GBVCD1000054",
+      "title": "Stranded Man",
+      "artist": "Mystery Slang",
+      "energy": 0.787,
+      "valence": 0.893,
+      "danceability": 0.779,
+      "acousticness": 0.0515,
+      "tempo": 112.977
+    },
+    {
+      "isrc": "TCJPA2405934",
+      "title": "クオリアの輪郭",
+      "artist": "藍月なくる",
+      "energy": 0.9,
+      "valence": 0.498,
+      "danceability": 0.446,
+      "acousticness": 0.608,
+      "tempo": 164.018
+    },
+    {
+      "isrc": "DEXQ60792311",
+      "title": "Kapitel 144.2 & Kapitel 145.1 - Himmelsdiebe",
+      "artist": "Peter Prange, Nina Petri & Marlen Diekhoff",
+      "energy": 0.277,
+      "valence": 0.279,
+      "danceability": 0.618,
+      "acousticness": 0.253,
+      "tempo": 173.173
+    },
+    {
+      "isrc": "QZZEB2315423",
+      "title": "The Odyssey",
+      "artist": "Estan K",
+      "energy": 0.942,
+      "valence": 0.0366,
+      "danceability": 0.591,
+      "acousticness": 0.0171,
+      "tempo": 174.04
+    },
+    {
+      "isrc": "GBYJ41932003",
+      "title": "Rubberneck",
+      "artist": "Erbman",
+      "energy": 0.978,
+      "valence": 0.663,
+      "danceability": 0.688,
+      "acousticness": 0.00011,
+      "tempo": 175.053
+    },
+    {
+      "isrc": "GBLLH2168802",
+      "title": "Le Tombeau de Couperin: III. Forlane",
+      "artist": "Anna Lapwood",
+      "energy": 0.0193,
+      "valence": 0.0886,
+      "danceability": 0.0661,
+      "acousticness": 0.793,
+      "tempo": 65.927
+    },
+    {
+      "isrc": "QZNWX2246688",
+      "title": "AM Radio",
+      "artist": "Chilwell. & Jason Masoud",
+      "energy": 0.287,
+      "valence": 0.137,
+      "danceability": 0.692,
+      "acousticness": 0.987,
+      "tempo": 73.968
+    },
+    {
+      "isrc": "DEB202152107",
+      "title": "Cello Sonata in D major, op. 43: Andante",
+      "artist": "Wen‐Sinn Yang, Michael Schäfer",
+      "energy": 0.0845,
+      "valence": 0.101,
+      "danceability": 0.196,
+      "acousticness": 0.992,
+      "tempo": 85.856
+    },
+    {
+      "isrc": "FR5E70500400",
+      "title": "La Brèche",
+      "artist": "Joseph d’Anvers",
+      "energy": 0.491,
+      "valence": 0.513,
+      "danceability": 0.486,
+      "acousticness": 0.0189,
+      "tempo": 111.118
+    },
+    {
+      "isrc": "FRZ018301170",
+      "title": "Le Restaurant italien",
+      "artist": "Dalida",
+      "energy": 0.572,
+      "valence": 0.608,
+      "danceability": 0.575,
+      "acousticness": 0.545,
+      "tempo": 132.081
+    },
+    {
+      "isrc": "FRIDO1910392",
+      "title": "Plan B",
+      "artist": "One87",
+      "energy": 0.968,
+      "valence": 0.164,
+      "danceability": 0.676,
+      "acousticness": 0.0000313,
+      "tempo": 174.015
+    },
+    {
+      "isrc": "HKUM70600362",
+      "title": "黑擇明",
+      "artist": "陳奕迅",
+      "energy": 0.716,
+      "valence": 0.373,
+      "danceability": 0.43,
+      "acousticness": 0.142,
+      "tempo": 153.782
+    },
+    {
+      "isrc": "GBWWP1300114",
+      "title": "No More Ballads",
+      "artist": "Pet Shop Boys",
+      "energy": 0.58,
+      "valence": 0.115,
+      "danceability": 0.472,
+      "acousticness": 0.0209,
+      "tempo": 94.691
+    },
+    {
+      "isrc": "ITD552001902",
+      "title": "Intonazione del primo tono",
+      "artist": "Luigi Ferdinando Tagliavini",
+      "energy": 0.0937,
+      "valence": 0.118,
+      "danceability": 0.169,
+      "acousticness": 0.807,
+      "tempo": 69.73
+    },
+    {
+      "isrc": "DKAXG0332610",
+      "title": "Længes hjem",
+      "artist": "Gasolin’",
+      "energy": 0.749,
+      "valence": 0.842,
+      "danceability": 0.526,
+      "acousticness": 0.106,
+      "tempo": 122.214
+    },
+    {
+      "isrc": "GBDVE1800030",
+      "title": "Lee's Sarabande: Dealing for the Sarabande",
+      "artist": "Michael Nyman",
+      "energy": 0.231,
+      "valence": 0.139,
+      "danceability": 0.688,
+      "acousticness": 0.993,
+      "tempo": 72.023
+    },
+    {
+      "isrc": "FRX401000010",
+      "title": "Carillons mystiques, op. 31",
+      "artist": "Maria Stembolskaya",
+      "energy": 0.0133,
+      "valence": 0.0584,
+      "danceability": 0.241,
+      "acousticness": 0.992,
+      "tempo": 66.594
+    },
+    {
+      "isrc": "QMJBM1600001",
+      "title": "One of Us",
+      "artist": "Dawes",
+      "energy": 0.82,
+      "valence": 0.695,
+      "danceability": 0.586,
+      "acousticness": 0.335,
+      "tempo": 89.963
+    },
+    {
+      "isrc": "SEAEL0497060",
+      "title": "String Quartet: II. Valse. Allegro moderato",
+      "artist": "Sinfonia Lahti Chamber Ensemble",
+      "energy": 0.0759,
+      "valence": 0.108,
+      "danceability": 0.365,
+      "acousticness": 0.93,
+      "tempo": 104.013
+    },
+    {
+      "isrc": "DEN961903970",
+      "title": "Herio Bichebo / Tovlis Panteli / Lament / Styx (TBILISI)",
+      "artist": "David Abesadze, Nikoloz Kirvalidze, David Nozadze, Lisa Batiashvili, Georgian Philharmonic Orchestra, Nikoloz Rachveli",
+      "energy": 0.0321,
+      "valence": 0.0342,
+      "danceability": 0.193,
+      "acousticness": 0.627,
+      "tempo": 133.221
+    },
+    {
+      "isrc": "FR86U0600117",
+      "title": "Malthazar",
+      "artist": "Éric Serra",
+      "energy": 0.106,
+      "valence": 0.0353,
+      "danceability": 0.0929,
+      "acousticness": 0.663,
+      "tempo": 87.978
+    },
+    {
+      "isrc": "SEAET1027230",
+      "title": "Pan and Echo, op. 53: Andante commodo",
+      "artist": "Folke Gräsbeck",
+      "energy": 0.138,
+      "valence": 0.0508,
+      "danceability": 0.414,
+      "acousticness": 0.993,
+      "tempo": 142.591
+    },
+    {
+      "isrc": "JPA600700199",
+      "title": "GIVE ME LOVE",
+      "artist": "後藤真希",
+      "energy": 0.967,
+      "valence": 0.27,
+      "danceability": 0.608,
+      "acousticness": 0.0112,
+      "tempo": 99.99
+    },
+    {
+      "isrc": "GBUQH2200096",
+      "title": "Modjang parahyangan",
+      "artist": "Orkes Teruna Ria",
+      "energy": 0.289,
+      "valence": 0.636,
+      "danceability": 0.625,
+      "acousticness": 0.864,
+      "tempo": 90.641
+    },
+    {
+      "isrc": "USAT21001800",
+      "title": "Black and Yellow",
+      "artist": "Wiz Khalifa",
+      "energy": 0.834,
+      "valence": 0.538,
+      "danceability": 0.684,
+      "acousticness": 0.0646,
+      "tempo": 164.02
+    },
+    {
+      "isrc": "USA3D1832609",
+      "title": "Rotten to the Core",
+      "artist": "Ty Segall",
+      "energy": 0.691,
+      "valence": 0.493,
+      "danceability": 0.176,
+      "acousticness": 0.000485,
+      "tempo": 173.519
+    },
+    {
+      "isrc": "USCM51200127",
+      "title": "Masquerade",
+      "artist": "Nicki Minaj",
+      "energy": 0.662,
+      "valence": 0.337,
+      "danceability": 0.718,
+      "acousticness": 0.0102,
+      "tempo": 117.986
+    },
+    {
+      "isrc": "JPVI02001029",
+      "title": "この道の上",
+      "artist": "鈴木彩子",
+      "energy": 0.939,
+      "valence": 0.554,
+      "danceability": 0.556,
+      "acousticness": 0.131,
+      "tempo": 93.002
+    },
+    {
+      "isrc": "USCA29100400",
+      "title": "Years From Now",
+      "artist": "Dr. Hook",
+      "energy": 0.523,
+      "valence": 0.661,
+      "danceability": 0.455,
+      "acousticness": 0.816,
+      "tempo": 147.64
+    },
+    {
+      "isrc": "USWB18600032",
+      "title": "White Christmas Makes Me Blue",
+      "artist": "Randy Travis",
+      "energy": 0.226,
+      "valence": 0.314,
+      "danceability": 0.592,
+      "acousticness": 0.562,
+      "tempo": 91.651
+    },
+    {
+      "isrc": "NL1CK2100001",
+      "title": "Goud",
+      "artist": "Suzan & Freek",
+      "energy": 0.486,
+      "valence": 0.562,
+      "danceability": 0.736,
+      "acousticness": 0.162,
+      "tempo": 110.026
+    },
+    {
+      "isrc": "NLCK41026232",
+      "title": "Future Blues",
+      "artist": "Malaky, Satl & Skeletone",
+      "energy": 0.888,
+      "valence": 0.353,
+      "danceability": 0.492,
+      "acousticness": 0.000272,
+      "tempo": 175.031
+    },
+    {
+      "isrc": "TCADH1758707",
+      "title": "Alpine Skyline",
+      "artist": "Pascal Michael Stiefel",
+      "energy": 0.56,
+      "valence": 0.732,
+      "danceability": 0.69,
+      "acousticness": 0.474,
+      "tempo": 94.041
+    },
+    {
+      "isrc": "QZHN52329533",
+      "title": "Interstellar Nightmares",
+      "artist": "Sophus Alf Agerbæk-Larsen & Troels Rohde Jørgensen",
+      "energy": 0.404,
+      "valence": 0.039,
+      "danceability": 0.484,
+      "acousticness": 0.0174,
+      "tempo": 149.963
+    },
+    {
+      "isrc": "USA2P1605965",
+      "title": "Zeppelin Raids",
+      "artist": "1914",
+      "energy": 0.817,
+      "valence": 0.108,
+      "danceability": 0.493,
+      "acousticness": 0.00347,
+      "tempo": 120.349
+    },
+    {
+      "isrc": "NLG661900908",
+      "title": "Tot je weet dat je dat denkt",
+      "artist": "De Dijk",
+      "energy": 0.674,
+      "valence": 0.874,
+      "danceability": 0.607,
+      "acousticness": 0.191,
+      "tempo": 97.989
+    },
+    {
+      "isrc": "DEKV20810316",
+      "title": "Only Seconds",
+      "artist": "Orange Sector",
+      "energy": 0.671,
+      "valence": 0.807,
+      "danceability": 0.807,
+      "acousticness": 0.488,
+      "tempo": 119.899
+    },
+    {
+      "isrc": "USAT21802784",
+      "title": "Unlonely",
+      "artist": "Jason Mraz",
+      "energy": 0.667,
+      "valence": 0.754,
+      "danceability": 0.795,
+      "acousticness": 0.379,
+      "tempo": 97.987
+    },
+    {
+      "isrc": "JPTF00710103",
+      "title": "昨日のNo, 明日のYes",
+      "artist": "Bank Band",
+      "energy": 0.814,
+      "valence": 0.819,
+      "danceability": 0.571,
+      "acousticness": 0.113,
+      "tempo": 94.298
+    },
+    {
+      "isrc": "DEA450603790",
+      "title": "Open Ground",
+      "artist": "Tristania",
+      "energy": 0.874,
+      "valence": 0.299,
+      "danceability": 0.331,
+      "acousticness": 0.000522,
+      "tempo": 176.132
+    },
+    {
+      "isrc": "DKKE90800105",
+      "title": "Aleneste Gud i Himmerig",
+      "artist": "Prisme",
+      "energy": 0.0771,
+      "valence": 0.109,
+      "danceability": 0.196,
+      "acousticness": 0.918,
+      "tempo": 127.597
+    },
+    {
+      "isrc": "DEA629262470",
+      "title": "A Man and a Woman",
+      "artist": "Bilgeri",
+      "energy": 0.419,
+      "valence": 0.188,
+      "danceability": 0.244,
+      "acousticness": 0.31,
+      "tempo": 69.238
+    },
+    {
+      "isrc": "UKZGC2501179",
+      "title": "Pastures Across the Galaxy",
+      "artist": "American Teleport",
+      "energy": 0.407,
+      "valence": 0.254,
+      "danceability": 0.657,
+      "acousticness": 0.892,
+      "tempo": 119.953
+    },
+    {
+      "isrc": "JPKI01714316",
+      "title": "夏夢",
+      "artist": "水瀬いのり",
+      "energy": 0.819,
+      "valence": 0.75,
+      "danceability": 0.712,
+      "acousticness": 0.199,
+      "tempo": 125.963
+    },
+    {
+      "isrc": "USJAY0800179",
+      "title": "Target Terminated",
+      "artist": "David Arnold",
+      "energy": 0.873,
+      "valence": 0.153,
+      "danceability": 0.268,
+      "acousticness": 0.151,
+      "tempo": 154.732
+    },
+    {
+      "isrc": "JPU902304768",
+      "title": "BLUE DIZZINESS",
+      "artist": "私立恵比寿中学",
+      "energy": 0.894,
+      "valence": 0.775,
+      "danceability": 0.767,
+      "acousticness": 0.0133,
+      "tempo": 145.025
+    },
+    {
+      "isrc": "SEBFO7903010",
+      "title": "I natt é hela stan vår",
+      "artist": "Noice",
+      "energy": 0.932,
+      "valence": 0.696,
+      "danceability": 0.495,
+      "acousticness": 0.159,
+      "tempo": 167.137
+    },
+    {
+      "isrc": "USAT29300006",
+      "title": "Big Gay Heart",
+      "artist": "The Lemonheads",
+      "energy": 0.62,
+      "valence": 0.498,
+      "danceability": 0.557,
+      "acousticness": 0.0423,
+      "tempo": 116.017
+    },
+    {
+      "isrc": "JPQ462300020",
+      "title": "フロレセンス",
+      "artist": "早見沙織",
+      "energy": 0.604,
+      "valence": 0.143,
+      "danceability": 0.539,
+      "acousticness": 0.524,
+      "tempo": 109.95
+    },
+    {
+      "isrc": "JPVI02204454",
+      "title": "愛は鎖じゃない",
+      "artist": "家入レオ",
+      "energy": 0.92,
+      "valence": 0.822,
+      "danceability": 0.601,
+      "acousticness": 0.00465,
+      "tempo": 132.073
+    },
+    {
+      "isrc": "USUM72022660",
+      "title": "Light My Love",
+      "artist": "Greta Van Fleet",
+      "energy": 0.778,
+      "valence": 0.484,
+      "danceability": 0.374,
+      "acousticness": 0.1,
+      "tempo": 133.85
+    },
+    {
+      "isrc": "GB6LT2000013",
+      "title": "Fletcher’s Song",
+      "artist": "Justin Hurwitz",
+      "energy": 0.0735,
+      "valence": 0.161,
+      "danceability": 0.366,
+      "acousticness": 0.87,
+      "tempo": 79.798
+    },
+    {
+      "isrc": "QZWFN2335952",
+      "title": "Cozy Blanket",
+      "artist": "LoFi Lirious feat. chillOwly",
+      "energy": 0.0133,
+      "valence": 0.18,
+      "danceability": 0.534,
+      "acousticness": 0.899,
+      "tempo": 141.907
+    },
+    {
+      "isrc": "USGF19595107",
+      "title": "All Over Now",
+      "artist": "Aimee Mann",
+      "energy": 0.633,
+      "valence": 0.422,
+      "danceability": 0.469,
+      "acousticness": 0.175,
+      "tempo": 108.805
+    },
+    {
+      "isrc": "GBCFU1200268",
+      "title": "Chwarae â ’Nghalon",
+      "artist": "Dafydd Iwan",
+      "energy": 0.198,
+      "valence": 0.36,
+      "danceability": 0.573,
+      "acousticness": 0.934,
+      "tempo": 120.09
+    },
+    {
+      "isrc": "GBCST9424409",
+      "title": "One Track Mind",
+      "artist": "Johnny Thunders & The Heartbreakers",
+      "energy": 0.673,
+      "valence": 0.731,
+      "danceability": 0.202,
+      "acousticness": 0.0969,
+      "tempo": 158.172
+    },
+    {
+      "isrc": "USMRG0629014",
+      "title": "Plastic Mylar",
+      "artist": "Spoon",
+      "energy": 0.914,
+      "valence": 0.82,
+      "danceability": 0.58,
+      "acousticness": 0.0362,
+      "tempo": 131.158
+    },
+    {
+      "isrc": "TCAIG2474110",
+      "title": "The Necropolis",
+      "artist": "Darren Korb feat. Josh Plotner",
+      "energy": 0.785,
+      "valence": 0.744,
+      "danceability": 0.719,
+      "acousticness": 0.114,
+      "tempo": 141.028
+    },
+    {
+      "isrc": "DEF059504730",
+      "title": "Paride ed Elena: \"Oh, del mio dolce ardor\" (Paride)",
+      "artist": "Anne Sofie von Otter, Paul Goodwin, The English Concert, Trevor Pinnock",
+      "energy": 0.062,
+      "valence": 0.0361,
+      "danceability": 0.201,
+      "acousticness": 0.942,
+      "tempo": 72.9
+    },
+    {
+      "isrc": "FR47Q0704430",
+      "title": "Jaywalker (Song for Beryl) / [unknown]",
+      "artist": "Moriarty",
+      "energy": 0.274,
+      "valence": 0.157,
+      "danceability": 0.473,
+      "acousticness": 0.375,
+      "tempo": 118.846
+    },
+    {
+      "isrc": "GBBBN0009410",
+      "title": "If You Go Before Me",
+      "artist": "Terence Trent D’Arby",
+      "energy": 0.0942,
+      "valence": 0.147,
+      "danceability": 0.397,
+      "acousticness": 0.902,
+      "tempo": 115.41
+    },
+    {
+      "isrc": "USRE19900863",
+      "title": "Smoke Along the Track",
+      "artist": "Dwight Yoakam",
+      "energy": 0.721,
+      "valence": 0.788,
+      "danceability": 0.715,
+      "acousticness": 0.235,
+      "tempo": 96.011
+    },
+    {
+      "isrc": "NLY332304191",
+      "title": "Quattro Impressioni: III. Impressione 3 (Renoir)",
+      "artist": "Adriano Sebastiani",
+      "energy": 0.0786,
+      "valence": 0.3,
+      "danceability": 0.332,
+      "acousticness": 0.931,
+      "tempo": 76.25
+    },
+    {
+      "isrc": "NOAMM0300053",
+      "title": "Ha det bra",
+      "artist": "deLillos",
+      "energy": 0.401,
+      "valence": 0.83,
+      "danceability": 0.791,
+      "acousticness": 0.718,
+      "tempo": 144.935
+    },
+    {
+      "isrc": "QZRD92303469",
+      "title": "Mississippi or Me",
+      "artist": "Riley Green",
+      "energy": 0.587,
+      "valence": 0.511,
+      "danceability": 0.406,
+      "acousticness": 0.0405,
+      "tempo": 145.891
+    },
+    {
+      "isrc": "USRE10300178",
+      "title": "Steal Your Heart Away",
+      "artist": "Fleetwood Mac",
+      "energy": 0.852,
+      "valence": 0.874,
+      "danceability": 0.636,
+      "acousticness": 0.302,
+      "tempo": 113.894
+    },
+    {
+      "isrc": "USI4R0401814",
+      "title": "Home",
+      "artist": "Low",
+      "energy": 0.00884,
+      "valence": 0.0357,
+      "danceability": 0.277,
+      "acousticness": 0.861,
+      "tempo": 138.437
+    },
+    {
+      "isrc": "USRH10652682",
+      "title": "Blessed Be the Name of the Lord",
+      "artist": "Dionne Warwick",
+      "energy": 0.611,
+      "valence": 0.888,
+      "danceability": 0.5,
+      "acousticness": 0.736,
+      "tempo": 190.256
+    },
+    {
+      "isrc": "USSM10301070",
+      "title": "Beedo",
+      "artist": "Soul Survivors",
+      "energy": 0.831,
+      "valence": 0.864,
+      "danceability": 0.701,
+      "acousticness": 0.0992,
+      "tempo": 107.038
+    },
+    {
+      "isrc": "QZDA41846180",
+      "title": "How I Get Myself Killed",
+      "artist": "Indigo De Souza",
+      "energy": 0.497,
+      "valence": 0.227,
+      "danceability": 0.387,
+      "acousticness": 0.115,
+      "tempo": 167.66
+    },
+    {
+      "isrc": "USWB10201962",
+      "title": "In My Fashion",
+      "artist": "Gordon Lightfoot",
+      "energy": 0.59,
+      "valence": 0.663,
+      "danceability": 0.532,
+      "acousticness": 0.0869,
+      "tempo": 97.139
+    },
+    {
+      "isrc": "IL1000000250",
+      "title": "שוב נפגשים",
+      "artist": "גידי גוב",
+      "energy": 0.13,
+      "valence": 0.242,
+      "danceability": 0.621,
+      "acousticness": 0.857,
+      "tempo": 125.116
+    },
+    {
+      "isrc": "DES380003586",
+      "title": "Symphony for Flutes Horns, Strings, and Basso Continuo in F major, Wq 175: I. Allegro assai",
+      "artist": "Klaus Kirbach, Kammerorchester Carl Philipp Emanuel Bach, Hartmut Haenchen",
+      "energy": 0.251,
+      "valence": 0.435,
+      "danceability": 0.488,
+      "acousticness": 0.937,
+      "tempo": 136.721
+    },
+    {
+      "isrc": "GBARL1200459",
+      "title": "Let Your Love Walk In",
+      "artist": "Paloma Faith",
+      "energy": 0.607,
+      "valence": 0.4,
+      "danceability": 0.652,
+      "acousticness": 0.397,
+      "tempo": 135.955
+    },
+    {
+      "isrc": "USSM10013957",
+      "title": "Piano Sonata in F major, Hob. XVI: 23: II. Adagio",
+      "artist": "Vladimir Horowitz",
+      "energy": 0.0411,
+      "valence": 0.146,
+      "danceability": 0.335,
+      "acousticness": 0.992,
+      "tempo": 99.059
+    },
+    {
+      "isrc": "USLR29500126",
+      "title": "Heaven in a Black Leather Jacket",
+      "artist": "The 6ths feat. Robert Scott",
+      "energy": 0.737,
+      "valence": 0.956,
+      "danceability": 0.578,
+      "acousticness": 0.864,
+      "tempo": 133.544
+    },
+    {
+      "isrc": "NLP731969013",
+      "title": "Chorale Variations on the Theme “O Sacred Head, Now Wounded”: Var. 9. Finale. Allegro. Grave",
+      "artist": "Lucie Štĕpánová, Ksenia Kouzmenko",
+      "energy": 0.201,
+      "valence": 0.128,
+      "danceability": 0.322,
+      "acousticness": 0.976,
+      "tempo": 139.726
+    },
+    {
+      "isrc": "US3Z20400028",
+      "title": "The Ballad of Lea & Paul",
+      "artist": "K’s Choice",
+      "energy": 0.882,
+      "valence": 0.725,
+      "danceability": 0.554,
+      "acousticness": 0.0382,
+      "tempo": 133.049
+    },
+    {
+      "isrc": "IL6431600147",
+      "title": "לא אותו החוף",
+      "artist": "דידי ארז",
+      "energy": 0.777,
+      "valence": 0.709,
+      "danceability": 0.617,
+      "acousticness": 0.164,
+      "tempo": 121.974
+    },
+    {
+      "isrc": "DEQ022112418",
+      "title": "Arcade",
+      "artist": "Flingu & Bionsen",
+      "energy": 0.487,
+      "valence": 0.499,
+      "danceability": 0.654,
+      "acousticness": 0.364,
+      "tempo": 80.065
+    },
+    {
+      "isrc": "GBKQU2291584",
+      "title": "2112",
+      "artist": "Team Astro",
+      "energy": 0.28,
+      "valence": 0.0726,
+      "danceability": 0.675,
+      "acousticness": 0.819,
+      "tempo": 155.901
+    },
+    {
+      "isrc": "GBUM70905365",
+      "title": "Nothing Compares",
+      "artist": "Pixie Lott",
+      "energy": 0.468,
+      "valence": 0.365,
+      "danceability": 0.594,
+      "acousticness": 0.0719,
+      "tempo": 135.871
+    },
+    {
+      "isrc": "GBBND0301022",
+      "title": "The Same Deep Water as Me",
+      "artist": "I Am Kloot",
+      "energy": 0.483,
+      "valence": 0.26,
+      "danceability": 0.424,
+      "acousticness": 0.449,
+      "tempo": 166.692
+    },
+    {
+      "isrc": "NL1LE2202605",
+      "title": "Windmills in My Head",
+      "artist": "L’indécis",
+      "energy": 0.118,
+      "valence": 0.0388,
+      "danceability": 0.172,
+      "acousticness": 0.963,
+      "tempo": 63.485
+    },
+    {
+      "isrc": "DEHK91025157",
+      "title": "Ravers in the UK",
+      "artist": "Manian",
+      "energy": 0.972,
+      "valence": 0.0857,
+      "danceability": 0.555,
+      "acousticness": 0.0191,
+      "tempo": 152.012
+    },
+    {
+      "isrc": "GBUM71803978",
+      "title": "Level Up",
+      "artist": "Sigrid",
+      "energy": 0.249,
+      "valence": 0.235,
+      "danceability": 0.466,
+      "acousticness": 0.86,
+      "tempo": 95.034
+    },
+    {
+      "isrc": "QMSTJ1103178",
+      "title": "Explore Your World",
+      "artist": "Frank Pels",
+      "energy": 0.567,
+      "valence": 0.169,
+      "danceability": 0.615,
+      "acousticness": 0.0388,
+      "tempo": 123.95
+    },
+    {
+      "isrc": "JPPI00761920",
+      "title": "七転八起☆至上主義！",
+      "artist": "KOTOKO",
+      "energy": 0.967,
+      "valence": 0.612,
+      "danceability": 0.453,
+      "acousticness": 0.00144,
+      "tempo": 176.021
+    },
+    {
+      "isrc": "TCACJ1513615",
+      "title": "On Jet Lag",
+      "artist": "Pinegrove",
+      "energy": 0.602,
+      "valence": 0.438,
+      "danceability": 0.691,
+      "acousticness": 0.436,
+      "tempo": 92.997
+    },
+    {
+      "isrc": "ITLF52311328",
+      "title": "Sonata no. 1 in C major: III. Largo",
+      "artist": "Jérémie Chigioni, Ensemble Locatelli",
+      "energy": 0.0873,
+      "valence": 0.0977,
+      "danceability": 0.151,
+      "acousticness": 0.962,
+      "tempo": 74.703
+    },
+    {
+      "isrc": "US5MR2003389",
+      "title": "The Nine Valkyires",
+      "artist": "Gabriel Oberg",
+      "energy": 0.266,
+      "valence": 0.0742,
+      "danceability": 0.185,
+      "acousticness": 0.704,
+      "tempo": 149.89
+    },
+    {
+      "isrc": "HKA610001175",
+      "title": "Don’t Say Goodbye",
+      "artist": "譚詠麟",
+      "energy": 0.408,
+      "valence": 0.188,
+      "danceability": 0.611,
+      "acousticness": 0.754,
+      "tempo": 74.155
+    },
+    {
+      "isrc": "USIR28200030",
+      "title": "Shocked",
+      "artist": "Joe Cocker",
+      "energy": 0.456,
+      "valence": 0.763,
+      "danceability": 0.633,
+      "acousticness": 0.0665,
+      "tempo": 201.151
+    },
+    {
+      "isrc": "USCA20401344",
+      "title": "Rizzle Rizzle Nizzle Nizzle",
+      "artist": "Beastie Boys",
+      "energy": 0.834,
+      "valence": 0.431,
+      "danceability": 0.765,
+      "acousticness": 0.00158,
+      "tempo": 95.993
+    },
+    {
+      "isrc": "DKNE11300115",
+      "title": "Ecotone",
+      "artist": "Volbeat",
+      "energy": 0.962,
+      "valence": 0.545,
+      "danceability": 0.551,
+      "acousticness": 0.000326,
+      "tempo": 144.069
+    },
+    {
+      "isrc": "ATN261769810",
+      "title": "Song for Sorrow and Woe",
+      "artist": "Xandria",
+      "energy": 0.869,
+      "valence": 0.1,
+      "danceability": 0.38,
+      "acousticness": 0.0148,
+      "tempo": 97.389
+    },
+    {
+      "isrc": "FIBAR0300191",
+      "title": "Kesä -95",
+      "artist": "PMMP",
+      "energy": 0.772,
+      "valence": 0.504,
+      "danceability": 0.547,
+      "acousticness": 0.0121,
+      "tempo": 129.967
+    },
+    {
+      "isrc": "USEE10180143",
+      "title": "Shooting Star",
+      "artist": "Harry Chapin",
+      "energy": 0.46,
+      "valence": 0.284,
+      "danceability": 0.386,
+      "acousticness": 0.277,
+      "tempo": 146.421
+    },
+    {
+      "isrc": "QMFME2054604",
+      "title": "Becoming an Activist",
+      "artist": "Nitin Sawhney",
+      "energy": 0.219,
+      "valence": 0.369,
+      "danceability": 0.528,
+      "acousticness": 0.884,
+      "tempo": 119.99
+    },
+    {
+      "isrc": "USSM19916054",
+      "title": "A Little Unfair",
+      "artist": "Lefty Frizzell",
+      "energy": 0.276,
+      "valence": 0.716,
+      "danceability": 0.665,
+      "acousticness": 0.63,
+      "tempo": 94.657
+    },
+    {
+      "isrc": "JPVI09203360",
+      "title": "螢",
+      "artist": "岩崎文紀",
+      "energy": 0.0288,
+      "valence": 0.331,
+      "danceability": 0.438,
+      "acousticness": 0.984,
+      "tempo": 89.902
+    },
+    {
+      "isrc": "USKEG0901194",
+      "title": "Моя любовь",
+      "artist": "Глюк’oZa",
+      "energy": 0.487,
+      "valence": 0.832,
+      "danceability": 0.783,
+      "acousticness": 0.0421,
+      "tempo": 114.046
+    },
+    {
+      "isrc": "QZHNC2283727",
+      "title": "Des bottes de nains par temps boueux",
+      "artist": "Ithildin",
+      "energy": 0.0539,
+      "valence": 0.492,
+      "danceability": 0.283,
+      "acousticness": 0.993,
+      "tempo": 142.414
+    },
+    {
+      "isrc": "NOX9X3393501",
+      "title": "Ass and Disco",
+      "artist": "Grand Island",
+      "energy": 0.711,
+      "valence": 0.589,
+      "danceability": 0.548,
+      "acousticness": 0.168,
+      "tempo": 136.958
+    },
+    {
+      "isrc": "GBDLM1000032",
+      "title": "Whispers Into Screams",
+      "artist": "Blame feat. Tom Sears",
+      "energy": 0.868,
+      "valence": 0.273,
+      "danceability": 0.422,
+      "acousticness": 0.000191,
+      "tempo": 87.503
+    },
+    {
+      "isrc": "QZLNJ2038553",
+      "title": "Pazuzu",
+      "artist": "Guy Chalinder Bowen Jones",
+      "energy": 0.193,
+      "valence": 0.0366,
+      "danceability": 0.669,
+      "acousticness": 0.175,
+      "tempo": 115.141
+    },
+    {
+      "isrc": "INH100362230",
+      "title": "Mohabbat Ke Khuda",
+      "artist": "Mohammed Rafi",
+      "energy": 0.823,
+      "valence": 0.543,
+      "danceability": 0.494,
+      "acousticness": 0.95,
+      "tempo": 130.747
+    },
+    {
+      "isrc": "USUM71402664",
+      "title": "She Get Me High",
+      "artist": "Luke Bryan",
+      "energy": 0.791,
+      "valence": 0.784,
+      "danceability": 0.55,
+      "acousticness": 0.0155,
+      "tempo": 173.932
+    },
+    {
+      "isrc": "DEZC62121907",
+      "title": "Under the Magnolia Tree",
+      "artist": "Pale Jay",
+      "energy": 0.699,
+      "valence": 0.557,
+      "danceability": 0.543,
+      "acousticness": 0.315,
+      "tempo": 172.144
+    },
+    {
+      "isrc": "ATN262423812",
+      "title": "Sleep of the Righteous",
+      "artist": "Jinjer",
+      "energy": 0.984,
+      "valence": 0.189,
+      "danceability": 0.438,
+      "acousticness": 0.000212,
+      "tempo": 93.012
+    },
+    {
+      "isrc": "JPB602003051",
+      "title": "悪戯",
+      "artist": "tricot",
+      "energy": 0.915,
+      "valence": 0.518,
+      "danceability": 0.437,
+      "acousticness": 0.00378,
+      "tempo": 89.845
+    },
+    {
+      "isrc": "JPX401100122",
+      "title": "Orange☆Smoothie",
+      "artist": "戸松遥",
+      "energy": 0.88,
+      "valence": 0.746,
+      "danceability": 0.594,
+      "acousticness": 0.000744,
+      "tempo": 97.991
+    },
+    {
+      "isrc": "DEN962200383",
+      "title": "Concerto 4-3: III. Roaring Smokies",
+      "artist": "Time for Three, The Philadelphia Orchestra, Xian Zhang",
+      "energy": 0.58,
+      "valence": 0.493,
+      "danceability": 0.392,
+      "acousticness": 0.741,
+      "tempo": 145.586
+    },
+    {
+      "isrc": "GBBBA0040109",
+      "title": "Bella Donna",
+      "artist": "bond",
+      "energy": 0.674,
+      "valence": 0.433,
+      "danceability": 0.41,
+      "acousticness": 0.316,
+      "tempo": 81.977
+    },
+    {
+      "isrc": "DEA451300750",
+      "title": "Invocating the Demons",
+      "artist": "Sodom",
+      "energy": 0.995,
+      "valence": 0.0856,
+      "danceability": 0.529,
+      "acousticness": 0.00023,
+      "tempo": 129.979
+    },
+    {
+      "isrc": "GBDZH0600009",
+      "title": "Moonshine",
+      "artist": "Shack",
+      "energy": 0.563,
+      "valence": 0.451,
+      "danceability": 0.362,
+      "acousticness": 0.0557,
+      "tempo": 149.402
+    },
+    {
+      "isrc": "FRY689410012",
+      "title": "Slower Baby",
+      "artist": "J.J. Cale",
+      "energy": 0.346,
+      "valence": 0.604,
+      "danceability": 0.945,
+      "acousticness": 0.831,
+      "tempo": 109.644
+    },
+    {
+      "isrc": "JPKI00312433",
+      "title": "涅槃忍法帖",
+      "artist": "陰陽座",
+      "energy": 0.951,
+      "valence": 0.324,
+      "danceability": 0.478,
+      "acousticness": 0.0016,
+      "tempo": 92.342
+    },
+    {
+      "isrc": "GBAFQ9800078",
+      "title": "Ambient Loop",
+      "artist": "Rick Wakeman",
+      "energy": 0.557,
+      "valence": 0.922,
+      "danceability": 0.509,
+      "acousticness": 0.393,
+      "tempo": 91.022
+    },
+    {
+      "isrc": "GBCQV8600016",
+      "title": "Lull Your Skull",
+      "artist": "Ozric Tentacles",
+      "energy": 0.474,
+      "valence": 0.718,
+      "danceability": 0.481,
+      "acousticness": 0.794,
+      "tempo": 175.931
+    },
+    {
+      "isrc": "JPB601205301",
+      "title": "Rock you!",
+      "artist": "東京女子流",
+      "energy": 0.963,
+      "valence": 0.761,
+      "danceability": 0.767,
+      "acousticness": 0.151,
+      "tempo": 120.963
+    },
+    {
+      "isrc": "JPVI00526300",
+      "title": "Tremendous Blade",
+      "artist": "中川幸太郎",
+      "energy": 0.638,
+      "valence": 0.382,
+      "danceability": 0.274,
+      "acousticness": 0.0357,
+      "tempo": 85.403
+    },
+    {
+      "isrc": "USRE19500206",
+      "title": "No Pride",
+      "artist": "Green Day",
+      "energy": 0.974,
+      "valence": 0.756,
+      "danceability": 0.382,
+      "acousticness": 0.00000544,
+      "tempo": 93.048
+    },
+    {
+      "isrc": "QMGXA1775573",
+      "title": "Nightlife Noon",
+      "artist": "Adam Fligsten",
+      "energy": 0.402,
+      "valence": 0.203,
+      "danceability": 0.572,
+      "acousticness": 0.239,
+      "tempo": 94.971
+    },
+    {
+      "isrc": "USLIC0701309",
+      "title": "Honex",
+      "artist": "Rupert Gregson‐Williams",
+      "energy": 0.511,
+      "valence": 0.389,
+      "danceability": 0.532,
+      "acousticness": 0.756,
+      "tempo": 84.506
+    },
+    {
+      "isrc": "GBUM70600349",
+      "title": "Make This Go On Forever",
+      "artist": "Snow Patrol",
+      "energy": 0.446,
+      "valence": 0.0633,
+      "danceability": 0.511,
+      "acousticness": 0.17,
+      "tempo": 88.922
+    },
+    {
+      "isrc": "TCJPX2331597",
+      "title": "Spark!!",
+      "artist": "milu milu!",
+      "energy": 0.868,
+      "valence": 0.46,
+      "danceability": 0.418,
+      "acousticness": 0.298,
+      "tempo": 177.935
+    },
+    {
+      "isrc": "CAC220200243",
+      "title": "In This Life",
+      "artist": "Chantal Kreviazuk",
+      "energy": 0.718,
+      "valence": 0.237,
+      "danceability": 0.44,
+      "acousticness": 0.0331,
+      "tempo": 77.904
+    },
+    {
+      "isrc": "LVA010600006",
+      "title": "Dienas rit",
+      "artist": "Autobuss debesīs",
+      "energy": 0.548,
+      "valence": 0.243,
+      "danceability": 0.626,
+      "acousticness": 0.353,
+      "tempo": 77.525
+    },
+    {
+      "isrc": "NLCK42421949",
+      "title": "Vendetta",
+      "artist": "MUADEEP",
+      "energy": 0.994,
+      "valence": 0.312,
+      "danceability": 0.703,
+      "acousticness": 0.115,
+      "tempo": 139.996
+    },
+    {
+      "isrc": "ATE691925904",
+      "title": "Arrows of Time",
+      "artist": "Caterina Barbieri",
+      "energy": 0.304,
+      "valence": 0.108,
+      "danceability": 0.242,
+      "acousticness": 0.747,
+      "tempo": 83.965
+    },
+    {
+      "isrc": "GBF078340114",
+      "title": "Two-part Inventions: No. 14 in B-flat major, BWV 785",
+      "artist": "András Schiff",
+      "energy": 0.0407,
+      "valence": 0.626,
+      "danceability": 0.323,
+      "acousticness": 0.992,
+      "tempo": 127.063
+    },
+    {
+      "isrc": "USLS51820603",
+      "title": "Will Exploring",
+      "artist": "Christopher Lennertz",
+      "energy": 0.197,
+      "valence": 0.0326,
+      "danceability": 0.172,
+      "acousticness": 0.609,
+      "tempo": 106.684
+    },
+    {
+      "isrc": "GBBLY2401286",
+      "title": "Life in Brazil",
+      "artist": "Renaissance",
+      "energy": 0.609,
+      "valence": 0.59,
+      "danceability": 0.595,
+      "acousticness": 0.495,
+      "tempo": 128.049
+    },
+    {
+      "isrc": "GBUM70602868",
+      "title": "The Distance Between Us",
+      "artist": "Sophie Ellis‐Bextor",
+      "energy": 0.907,
+      "valence": 0.843,
+      "danceability": 0.619,
+      "acousticness": 0.000593,
+      "tempo": 92.029
+    },
+    {
+      "isrc": "GBCCS1400013",
+      "title": "Crossroads",
+      "artist": "Wings",
+      "energy": 0.658,
+      "valence": 0.406,
+      "danceability": 0.172,
+      "acousticness": 0.000216,
+      "tempo": 150.746
+    },
+    {
+      "isrc": "JPE301601171",
+      "title": "the place we should have reached",
+      "artist": "梶浦由記",
+      "energy": 0.688,
+      "valence": 0.155,
+      "danceability": 0.377,
+      "acousticness": 0.00017,
+      "tempo": 139.851
+    },
+    {
+      "isrc": "IL1010001753",
+      "title": "החיים ביחד",
+      "artist": "קרח תשע",
+      "energy": 0.728,
+      "valence": 0.244,
+      "danceability": 0.21,
+      "acousticness": 0.00739,
+      "tempo": 144.75
+    },
+    {
+      "isrc": "RUB422001454",
+      "title": "Freestyle 2",
+      "artist": "Легальный Бизнеss",
+      "energy": 0.792,
+      "valence": 0.891,
+      "danceability": 0.738,
+      "acousticness": 0.531,
+      "tempo": 95.241
+    },
+    {
+      "isrc": "DEA451110500",
+      "title": "66 Warriors",
+      "artist": "Freedom Call",
+      "energy": 0.92,
+      "valence": 0.4,
+      "danceability": 0.51,
+      "acousticness": 0.000638,
+      "tempo": 143.969
+    },
+    {
+      "isrc": "US4HB2390062",
+      "title": "Lightspeed",
+      "artist": "Matt & Kim",
+      "energy": 0.277,
+      "valence": 0.495,
+      "danceability": 0.802,
+      "acousticness": 0.885,
+      "tempo": 107.101
+    },
+    {
+      "isrc": "JPT552400157",
+      "title": "Trigger",
+      "artist": "岩崎琢",
+      "energy": 0.497,
+      "valence": 0.0817,
+      "danceability": 0.56,
+      "acousticness": 0.00589,
+      "tempo": 118.015
+    },
+    {
+      "isrc": "USSM18800757",
+      "title": "In a Lifetime",
+      "artist": "Jon Anderson",
+      "energy": 0.423,
+      "valence": 0.367,
+      "danceability": 0.58,
+      "acousticness": 0.449,
+      "tempo": 141.263
+    },
+    {
+      "isrc": "DEG932005039",
+      "title": "Electronic Rhythm Number Thirteen",
+      "artist": "Pye Corner Audio",
+      "energy": 0.404,
+      "valence": 0.648,
+      "danceability": 0.776,
+      "acousticness": 0.462,
+      "tempo": 180.042
+    },
+    {
+      "isrc": "QM42K1705362",
+      "title": "Leadtheway",
+      "artist": "Odeeno",
+      "energy": 0.419,
+      "valence": 0.514,
+      "danceability": 0.586,
+      "acousticness": 0.796,
+      "tempo": 74.09
+    },
+    {
+      "isrc": "USMC17146648",
+      "title": "Crunchy Granola Suite",
+      "artist": "Neil Diamond",
+      "energy": 0.577,
+      "valence": 0.752,
+      "danceability": 0.647,
+      "acousticness": 0.496,
+      "tempo": 86.869
+    },
+    {
+      "isrc": "FRR909600006",
+      "title": "Le patron est devenu fou !",
+      "artist": "Minos pour main basse (sur la ville)",
+      "energy": 0.775,
+      "valence": 0.462,
+      "danceability": 0.737,
+      "acousticness": 0.102,
+      "tempo": 120.878
+    },
+    {
+      "isrc": "GBVTT2400010",
+      "title": "Concerta",
+      "artist": "Sŵnami",
+      "energy": 0.565,
+      "valence": 0.167,
+      "danceability": 0.366,
+      "acousticness": 0.629,
+      "tempo": 109.017
+    },
+    {
+      "isrc": "QZDA52422557",
+      "title": "So Year",
+      "artist": "Roxy Radclyffe w/ elwood",
+      "energy": 0.936,
+      "valence": 0.433,
+      "danceability": 0.472,
+      "acousticness": 0.0181,
+      "tempo": 177.036
+    },
+    {
+      "isrc": "US94C0522804",
+      "title": "Always on the Run",
+      "artist": "Broadway Calls",
+      "energy": 0.974,
+      "valence": 0.225,
+      "danceability": 0.276,
+      "acousticness": 0.000453,
+      "tempo": 173.185
+    },
+    {
+      "isrc": "FRUM71600025",
+      "title": "There Is No Music",
+      "artist": "Bill Charlap Trio",
+      "energy": 0.0585,
+      "valence": 0.0698,
+      "danceability": 0.365,
+      "acousticness": 0.904,
+      "tempo": 96.872
+    },
+    {
+      "isrc": "ATH300907130",
+      "title": "Wert",
+      "artist": "Skero",
+      "energy": 0.771,
+      "valence": 0.308,
+      "danceability": 0.723,
+      "acousticness": 0.306,
+      "tempo": 95.007
+    },
+    {
+      "isrc": "QM7282450467",
+      "title": "My Fantasy",
+      "artist": "HI‐LO X Maddix",
+      "energy": 0.914,
+      "valence": 0.574,
+      "danceability": 0.621,
+      "acousticness": 0.0373,
+      "tempo": 140.005
+    },
+    {
+      "isrc": "QZ6K42100466",
+      "title": "Attack of the Killer Queen",
+      "artist": "Toby Fox, Lena Raine & Marcy Nabors",
+      "energy": 0.978,
+      "valence": 0.456,
+      "danceability": 0.46,
+      "acousticness": 0.391,
+      "tempo": 144.017
+    },
+    {
+      "isrc": "JPPI09802730",
+      "title": "Jealousy",
+      "artist": "deeps",
+      "energy": 0.981,
+      "valence": 0.35,
+      "danceability": 0.615,
+      "acousticness": 0.00109,
+      "tempo": 132.999
+    },
+    {
+      "isrc": "USSM19200279",
+      "title": "Bodies",
+      "artist": "Danzig",
+      "energy": 0.895,
+      "valence": 0.284,
+      "danceability": 0.333,
+      "acousticness": 0.005,
+      "tempo": 138.897
+    },
+    {
+      "isrc": "DED831200441",
+      "title": "Grab the Bull (Last Man Standing)",
+      "artist": "Doro",
+      "energy": 0.94,
+      "valence": 0.556,
+      "danceability": 0.623,
+      "acousticness": 0.0347,
+      "tempo": 119.961
+    },
+    {
+      "isrc": "USSM10303637",
+      "title": "How Is the Air up There?",
+      "artist": "Bangles",
+      "energy": 0.659,
+      "valence": 0.962,
+      "danceability": 0.619,
+      "acousticness": 0.000471,
+      "tempo": 115.499
+    },
+    {
+      "isrc": "GBF080500809",
+      "title": "He and Sleep Were Brothers",
+      "artist": "Bill Nelson",
+      "energy": 0.809,
+      "valence": 0.454,
+      "danceability": 0.433,
+      "acousticness": 0.106,
+      "tempo": 135.749
+    },
+    {
+      "isrc": "GBAYE0901141",
+      "title": "Flying North",
+      "artist": "Thomas Dolby",
+      "energy": 0.763,
+      "valence": 0.535,
+      "danceability": 0.573,
+      "acousticness": 0.000325,
+      "tempo": 142.65
+    },
+    {
+      "isrc": "USWB10201066",
+      "title": "Dusty McNugget",
+      "artist": "Brad Mehldau",
+      "energy": 0.561,
+      "valence": 0.388,
+      "danceability": 0.394,
+      "acousticness": 0.00246,
+      "tempo": 176.089
+    },
+    {
+      "isrc": "GBARL0401143",
+      "title": "Fools Paradise",
+      "artist": "The Tourists",
+      "energy": 0.551,
+      "valence": 0.529,
+      "danceability": 0.547,
+      "acousticness": 0.00204,
+      "tempo": 114.089
+    },
+    {
+      "isrc": "FIK3E1200041",
+      "title": "Se täydellinen",
+      "artist": "Samuli Putro",
+      "energy": 0.754,
+      "valence": 0.391,
+      "danceability": 0.585,
+      "acousticness": 0.119,
+      "tempo": 102.002
+    }
+  ]
+}

@@ -27,9 +27,14 @@ import {
   isBlockedByKeptFilter,
   isTransientLookupError,
   josaIga,
+  modeMatch,
   personStatusNotice,
+  simLevel,
+  SOUND,
+  soundDiff,
   WEIGHT,
 } from "../src/lib/deck.ts";
+import { featureVector, normTempo, similarity, soundDistance, type AudioFeatures } from "../src/lib/audio.ts";
 import { MbError } from "../src/lib/mb/client.ts";
 import { AudioSegmentTracker, pickDeezerSearchResult, pickItunesResult } from "../src/lib/preview.ts";
 import { pickSpotifyWidgetTrack, ProxyError } from "../src/lib/proxy.ts";
@@ -749,6 +754,82 @@ check(
     playState.totals.playMs,
     playState.people["m1"]?.playMs,
   ], [50_000, 50_000, 50_000]);
+}
+
+// ── [sound-1203] 5차원 거리·유사도, 데이터 기반 기준값(0.23/0.35), 모드 판정 사례 ──
+{
+  const mkF = (p: Partial<AudioFeatures>): AudioFeatures => ({
+    energy: 0.5,
+    valence: 0.5,
+    danceability: 0.5,
+    acousticness: 0.2,
+    tempo: 120,
+    instrumentalness: 0,
+    speechiness: 0.03,
+    liveness: 0.1,
+    loudness: -6,
+    key: 0,
+    mode: 1,
+    ...p,
+  });
+
+  // 1) tempo 정규화 (60~180 BPM → 0~1, 범위 밖 자름) 및 5차원 벡터 확인
+  check("normTempo: 60→0, 120→0.5, 180→1, 범위 밖 자름", [
+    normTempo(40),
+    normTempo(60),
+    normTempo(120),
+    normTempo(180),
+    normTempo(210),
+  ], [0, 0, 0.5, 1, 1]);
+  check("featureVector: 5개 특성만 사용", featureVector(mkF({})).length, 5);
+  check(
+    "제외 특성(instrumentalness·speechiness·liveness·loudness) 변화는 거리에 영향 없음",
+    soundDistance(
+      mkF({ instrumentalness: 0, speechiness: 0.02, liveness: 0.05, loudness: -4 }),
+      mkF({ instrumentalness: 0.9, speechiness: 0.8, liveness: 0.95, loudness: -30 }),
+    ),
+    0,
+  );
+
+  // 2) 기존 실측 사례 (Love Is Lonely 기준 Crazy for You, I Should Be a Bird)
+  const loveIsLonely = mkF({ energy: 0.814, valence: 0.528, danceability: 0.662, acousticness: 0.0527, tempo: 127.949 });
+  const crazyForYou = mkF({ energy: 0.522, valence: 0.432, danceability: 0.638, acousticness: 0.447, tempo: 137.977 });
+  const bird = mkF({ energy: 0.324, valence: 0.448, danceability: 0.54, acousticness: 0.773, tempo: 155.494 });
+
+  check("Love Is Lonely ↔ Crazy for You: 거리 0.2269, 매우 비슷", [
+    Number(soundDistance(loveIsLonely, crazyForYou).toFixed(4)),
+    simLevel(loveIsLonely, crazyForYou),
+  ], [0.2269, "매우 비슷"]);
+  check("Love Is Lonely ↔ I Should Be a Bird: 거리 0.4081(>0.35), 다른 분위기", [
+    Number(soundDistance(loveIsLonely, bird).toFixed(4)),
+    Number(similarity(loveIsLonely, bird).toFixed(4)),
+    simLevel(loveIsLonely, bird),
+  ], [0.4081, 0.5919, "다른 분위기"]);
+
+  // 3) 기준값 경계 (하위 20% = 0.23 / 하위 50% = 0.35)
+  check("SOUND 기준값: SIM_VERY=0.77, SIM_SIMILAR=0.65", [SOUND.SIM_VERY, SOUND.SIM_SIMILAR], [0.77, 0.65]);
+  const base50 = mkF({ energy: 0.5, valence: 0.5, danceability: 0.5, acousticness: 0.5, tempo: 120 });
+  check("거리 0.20 (<=0.23) → 매우 비슷", simLevel(base50, mkF({ energy: 0.7, valence: 0.7, danceability: 0.7, acousticness: 0.7, tempo: 144 })), "매우 비슷");
+  check("거리 0.30 (0.23<d<=0.35) → 비슷", simLevel(base50, mkF({ energy: 0.8, valence: 0.8, danceability: 0.8, acousticness: 0.8, tempo: 156 })), "비슷");
+  check("거리 0.40 (>0.35) → 다른 분위기", simLevel(base50, mkF({ energy: 0.9, valence: 0.9, danceability: 0.9, acousticness: 0.9, tempo: 168 })), "다른 분위기");
+
+  // 4) modeMatch 새 기준 (더 신나게 energy +0.08, 더 잔잔하게 energy -0.08 또는 acousticness +0.10)
+  check("modeMatch energetic: +0.08 이상만 일치", [
+    modeMatch("energetic", base50, mkF({ energy: 0.58 })),
+    modeMatch("energetic", base50, mkF({ energy: 0.57 })),
+  ], [true, false]);
+  check("modeMatch calm: energy -0.08 또는 acousticness +0.10", [
+    modeMatch("calm", base50, mkF({ energy: 0.42, acousticness: 0.5 })),
+    modeMatch("calm", base50, mkF({ energy: 0.5, acousticness: 0.6 })),
+    modeMatch("calm", base50, mkF({ energy: 0.45, acousticness: 0.55 })),
+  ], [true, true, false]);
+  check("modeMatch similar/new: I Should Be a Bird는 new=true, similar=false", [
+    modeMatch("similar", loveIsLonely, bird),
+    modeMatch("new", loveIsLonely, bird),
+  ], [false, true]);
+
+  // 5) soundDiff tempo (60~180 BPM 정규화 0.15 = 18 BPM 기준)
+  check("soundDiff: +20 BPM(>=18 BPM) → 더 빠른", soundDiff(base50, mkF({ energy: 0.5, valence: 0.5, danceability: 0.5, acousticness: 0.5, tempo: 140 })), ["더 빠른"]);
 }
 
 console.log(`${passed} passed, ${failed} failed`);
