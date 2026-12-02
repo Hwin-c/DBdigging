@@ -3,14 +3,13 @@ import clsx from "clsx";
 import { Loader2, Search } from "lucide-react";
 import { Fragment, useState } from "react";
 import { useAsync } from "@/hooks/useAsync";
-import { spotifyTrackUrl, type SpotifyTrack } from "@/lib/proxy";
+import { spotifySearch, spotifyTrackUrl, type SpotifyTrack } from "@/lib/proxy";
 import { rememberSpotifyTrack } from "@/lib/deck";
+import { artistMatches } from "@/lib/filters";
 import { resolveWithRetry, startSearch } from "@/lib/startSearch";
 import { MbError } from "@/lib/mb/client";
-import type { NoteItem } from "@/lib/note";
 import { Cover } from "./Cover";
 import type { ExampleSong } from "./examples";
-import { NotePeople } from "./NotePeople";
 import { MyFrequentSection } from "../profile/MyFrequentSection";
 
 /**
@@ -45,8 +44,10 @@ export interface FloatingSong {
   artist: string;
   isrc?: string;
   releaseGroupId?: string;
-  /** 알고 있는 커버 주소 (담은 곡) */
+  /** 알고 있는 커버 주소 (담은 곡·인기곡) */
   cover?: string;
+  /** Apple Music 인기곡처럼 아직 MBID가 없어 Spotify 검색 → ISRC로 시작할 곡 */
+  resolveViaSpotify?: boolean;
 }
 
 function FloatingCovers({
@@ -103,21 +104,25 @@ function FloatingCovers({
   );
 }
 
+export interface StartExampleSong extends ExampleSong {
+  cover?: string;
+  appleUrl?: string;
+  /** /api/popular에서 온 곡: 누르면 Spotify 검색 → ISRC 경로로 시작 */
+  resolveViaSpotify?: boolean;
+}
+
 export function StartScreen({
   floating,
   examples,
   examplesLabel,
-  note,
   onStart,
 }: {
   /** 떠 있는 커버: 디깅 노트에 담은 곡 먼저, 모자라면 예시 곡 */
   floating: FloatingSong[];
-  /** 시작 화면 예시 곡 */
-  examples: ExampleSong[];
-  /** 예시 곡 머리글 ("요즘 많이 듣는 곡 · 기준 2026-11-27"). 기본 예시 곡이면 없음 */
+  /** 시작 화면 예시·인기 곡 */
+  examples: StartExampleSong[];
+  /** 예시 곡 머리글 ("요즘 많이 듣는 곡 · 기준 2026-12-02"). 기본 예시 곡이면 없음 */
   examplesLabel?: string;
-  /** 디깅 노트 (담은 곡의 사람들용) */
-  note: NoteItem[];
   onStart: (song: { id: string; title: string; artist: string }) => void;
 }) {
   const [text, setText] = useState("");
@@ -147,6 +152,47 @@ export function StartScreen({
           text: e instanceof Error ? e.message : "MusicBrainz에서 찾지 못했어요",
         });
       }
+    } finally {
+      setResolving(null);
+    }
+  };
+
+  /** /api/popular 곡 클릭: 기존 Spotify 검색 → ISRC → MusicBrainz 경로로 시작 */
+  const pickPopularOrExample = async (s: { id: string; title: string; artist: string; resolveViaSpotify?: boolean }) => {
+    if (!s.resolveViaSpotify) {
+      onStart(s);
+      return;
+    }
+    if (resolving) return;
+    setResolving(s.id);
+    setResolveError(null);
+    try {
+      const items = await spotifySearch(`${s.title} ${s.artist}`, 5);
+      const best =
+        items.find((t) =>
+          t.artists.some((a) => artistMatches(a.name, s.artist) || (!!a.nameEn && artistMatches(a.nameEn, s.artist))),
+        ) ?? items[0];
+      if (best) {
+        rememberSpotifyTrack(best);
+        const artist = best.artists.map((a) => a.name).join(", ");
+        try {
+          const r = await resolveWithRetry(best);
+          onStart({ id: r ? r.id : `sp:${best.id}`, title: best.name, artist });
+        } catch (e) {
+          if (e instanceof MbError && e.status === 503) {
+            onStart({ id: `sp:${best.id}`, title: best.name, artist });
+          } else {
+            onStart({ id: `sp:${best.id}`, title: best.name, artist });
+          }
+        }
+        return;
+      }
+      // Spotify 검색 결과가 없으면 검색 화면으로 넘겨 수동 선택
+      setText(`${s.title} ${s.artist}`);
+      setQuery(`${s.title} ${s.artist}`);
+    } catch {
+      setText(`${s.title} ${s.artist}`);
+      setQuery(`${s.title} ${s.artist}`);
     } finally {
       setResolving(null);
     }
@@ -213,8 +259,8 @@ export function StartScreen({
       <section className={clsx("relative flex flex-col items-center px-4", showing ? "pt-16" : "min-h-[86svh] justify-center")}>
         {!showing && (
           <>
-            <FloatingCovers songs={floating} spots={SPOTS} className="hidden md:block" onPick={onStart} />
-            <FloatingCovers songs={floating} spots={SPOTS_MOBILE} className="md:hidden" onPick={onStart} />
+            <FloatingCovers songs={floating} spots={SPOTS} className="hidden md:block" onPick={(s) => void pickPopularOrExample(s)} />
+            <FloatingCovers songs={floating} spots={SPOTS_MOBILE} className="md:hidden" onPick={(s) => void pickPopularOrExample(s)} />
           </>
         )}
 
@@ -255,17 +301,20 @@ export function StartScreen({
           <div className="relative mt-5 flex max-w-[520px] flex-col items-center gap-2">
             {examplesLabel && <p className="text-[12px] text-[#9A9A9E]">{examplesLabel}</p>}
             <div className="flex flex-wrap justify-center gap-2">
-            {[...examples.filter((e) => e.popular), ...examples.filter((e) => !e.popular)].map((e: ExampleSong, i, all) => (
+            {[...examples.filter((e) => e.popular), ...examples.filter((e) => !e.popular)].map((e: StartExampleSong, i, all) => (
               <Fragment key={e.id}>
                 {/* 인기곡 뒤에 기존 예시 곡이 이어지면 머리글 없이 줄을 나눈다 */}
                 {i > 0 && !e.popular && all[i - 1].popular && <span aria-hidden className="basis-full" />}
               <button
                 type="button"
-                onClick={() => onStart(e)}
-                className="flex min-h-[44px] items-center gap-2 rounded-full border border-[#E5E5E5] bg-white py-1.5 pl-1.5 pr-4 text-[14px] text-black hover:border-black"
+                disabled={!!resolving}
+                onClick={() => void pickPopularOrExample(e)}
+                title={`${e.title} · ${e.artist}`}
+                className="flex min-h-[44px] items-center gap-2 rounded-full border border-[#E5E5E5] bg-white py-1.5 pl-1.5 pr-4 text-[14px] text-black hover:border-black disabled:opacity-60"
               >
                 <Cover
                   releaseGroupId={e.releaseGroupId}
+                  fallback={e.cover}
                   preferDeezer
                   quiet
                   isrc={e.isrc}
@@ -273,7 +322,8 @@ export function StartScreen({
                   artist={e.artist}
                   className="h-8 w-8 rounded-full"
                 />
-                {e.title}
+                <span>{e.title}</span>
+                {resolving === e.id && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#6E6E73]" />}
               </button>
               </Fragment>
             ))}
@@ -281,7 +331,6 @@ export function StartScreen({
           </div>
         )}
         {!showing && <MyFrequentSection onStartSong={onStart} />}
-        {!showing && <NotePeople note={note} onStart={onStart} />}
       </section>
 
       {showing && (

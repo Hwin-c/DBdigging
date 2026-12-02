@@ -7,12 +7,13 @@ import { Deck, SOUND_MODES, modeToast, type DeckCard, type DeckNotice, type Deck
 import { loadNote, saveNote, topPeople, type NoteItem } from "@/lib/note";
 import { player, subscribeAudioPlay, type PlayerState } from "@/lib/preview";
 import { profileSongsToNoteItems, profileTracker, songInputFromCard } from "@/lib/profile";
+import { fetchPopularSongs } from "@/lib/proxy";
 import { AuthMenu, useProfileSnapshot } from "../profile/AuthMenu";
 import { SourceFooter } from "../dig/SourceFooter";
 import { Cover } from "./Cover";
-import { EXAMPLES, type ExampleSong, type ExamplesFile } from "./examples";
+import { EXAMPLES, type ExamplesFile } from "./examples";
 import { DigFlow } from "./DigFlow";
-import { StartScreen, type FloatingSong } from "./StartScreen";
+import { StartScreen, type FloatingSong, type StartExampleSong } from "./StartScreen";
 import { SwipeCard } from "./SwipeCard";
 import type { SwipeDir } from "./useSwipe";
 
@@ -311,21 +312,56 @@ export function SwipeApp() {
     return () => clearTimeout(t);
   }, [leaving]);
 
-  // 시작 화면 예시 곡: public/examples.json(요즘 많이 듣는 곡)을 읽고, 없거나 실패하면 코드의 예시 곡을 쓴다
-  const [examplesFile, setExamplesFile] = useState<ExamplesFile | null>(null);
+  // 시작 화면 인기곡: /api/popular(Apple Music 한국 RSS) 우선, 실패하면 public/examples.json → 코드 기본 예시 곡
+  const [popularState, setPopularState] = useState<{ label: string; songs: StartExampleSong[] } | null>(null);
   useEffect(() => {
     let off = false;
-    fetch("/examples.json")
-      .then((r) => (r.ok ? (r.json() as Promise<ExamplesFile>) : null))
-      .then((j) => {
-        if (!off && j && Array.isArray(j.songs) && j.songs.length > 0 && typeof j.date === "string") setExamplesFile(j);
+    const formatUpdated = (raw: string): string => {
+      const d = new Date(raw);
+      if (Number.isNaN(d.getTime())) return raw.slice(0, 10);
+      const p = (n: number) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    };
+    const loadExamplesFallback = () =>
+      fetch("/examples.json")
+        .then((r) => (r.ok ? (r.json() as Promise<ExamplesFile>) : null))
+        .then((j) => {
+          if (!off && j && Array.isArray(j.songs) && j.songs.length > 0 && typeof j.date === "string") {
+            const label = j.songs.some((s) => s.popular) ? `${j.title} · 기준 ${j.date}` : "";
+            setPopularState({ label, songs: j.songs });
+          }
+        })
+        .catch(() => undefined);
+
+    fetchPopularSongs()
+      .then((res) => {
+        if (off) return;
+        if (res.items?.length) {
+          const popSongs: StartExampleSong[] = res.items.slice(0, 8).map((it) => ({
+            id: `apple:${it.id}`,
+            title: it.title,
+            artist: it.artist,
+            cover: it.cover ?? undefined,
+            appleUrl: it.appleUrl ?? undefined,
+            popular: true,
+            resolveViaSpotify: true,
+          }));
+          setPopularState({
+            label: `${res.title || "요즘 많이 듣는 곡"} · 기준 ${formatUpdated(res.updated)}`,
+            songs: [...popSongs, ...EXAMPLES],
+          });
+        } else {
+          void loadExamplesFallback();
+        }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!off) void loadExamplesFallback();
+      });
     return () => {
       off = true;
     };
   }, []);
-  const examples: ExampleSong[] = examplesFile?.songs ?? EXAMPLES;
+  const examples: StartExampleSong[] = popularState?.songs ?? EXAMPLES;
   // 시작 화면에 떠 있는 커버: 담은 곡이 있으면 그 커버(최근 담은 순, 노트는 최근 것이 앞), 모자라면 예시 곡으로 채운다
   const floating: FloatingSong[] = useMemo(() => {
     const list = [...activeNote.slice(0, FLOATING_MAX), ...examples];
@@ -375,10 +411,7 @@ export function SwipeApp() {
         <StartScreen
           floating={floating}
           examples={examples}
-          examplesLabel={
-            examplesFile?.songs.some((s) => s.popular) ? `${examplesFile.title} · 기준 ${examplesFile.date}` : undefined
-          }
-          note={activeNote}
+          examplesLabel={popularState?.label || undefined}
           onStart={start}
         />
       )}

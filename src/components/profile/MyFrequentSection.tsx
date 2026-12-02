@@ -16,10 +16,20 @@ export function MyFrequentSection({
   onStartSong: (s: { id: string; title: string; artist: string }) => void;
 }) {
   const router = useRouter();
-  const { user, state } = useProfileSnapshot();
+  const { authReady, user, state } = useProfileSnapshot();
   const top = useMemo(() => computeTopLists(state, 3), [state]);
 
-  if (!user || (top.makers.length === 0 && top.songs.length === 0)) {
+  if (!authReady) return null;
+
+  if (!user) {
+    return (
+      <section aria-label="내가 많이 듣는" className="relative mt-7 w-full max-w-[520px] px-4 text-center">
+        <p className="text-[13px] text-[#9A9A9E]">로그인하면 내가 많이 듣는 곡과 사람이 여기 보여요</p>
+      </section>
+    );
+  }
+
+  if (top.makers.length === 0 && top.songs.length === 0) {
     return null;
   }
 
