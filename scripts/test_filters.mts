@@ -23,6 +23,17 @@ import { artistInQuery, dedupeSpotifyTracks, organizeSpotifyResults, titleIsQuer
 import { decayPeople, filterSingerSpotifyTracks, isTransientLookupError, personStatusNotice, WEIGHT } from "../src/lib/deck.ts";
 import { MbError } from "../src/lib/mb/client.ts";
 import { ProxyError } from "../src/lib/proxy.ts";
+import {
+  buildCreditGraph,
+  computeTopLists,
+  emptyProfileState,
+  mergeProfileStates,
+  recordKeepSong,
+  recordPlaySong,
+  recordSkipSong,
+  recordStartSession,
+  type ProfileSongInput,
+} from "../src/lib/profile/aggregate.ts";
 
 let failed = 0;
 let passed = 0;
@@ -273,6 +284,94 @@ check(
     tr("s1", "아무 말도 하기 싫은 날", "sonn", "SONN985", "A", "2025-08-20", "QZTB72553239"),
     tr("s2", "아무 말도 하기 싫은 날", "sonn", "SONN985", "B", "2025-06-20", "QZTB72553239"),
   ]).map((x) => x.id), ["s2"]);
+}
+
+// ── [B·E] 사용자 음악 프로필 집계: in-degree, 중복 집계 방지, 로그인 전후 합치기 ──
+{
+  const songA: ProfileSongInput = {
+    id: "song-a",
+    title: "밤편지",
+    artist: "아이유",
+    makers: [
+      { id: "jehwi", name: "제휘", roles: ["작곡", "편곡"] },
+      { id: "iu", name: "아이유", roles: ["작사"] },
+    ],
+    singers: [{ id: "iu", name: "아이유" }],
+  };
+  const songB: ProfileSongInput = {
+    id: "song-b",
+    title: "나의 옛날이야기",
+    artist: "아이유",
+    makers: [{ id: "jehwi", name: "제휘", roles: ["편곡"] }],
+    singers: [{ id: "iu", name: "아이유" }],
+  };
+  const songC: ProfileSongInput = {
+    id: "song-c",
+    title: "Supernova",
+    artist: "aespa",
+    makers: [
+      { id: "kenzie", name: "Kenzie", roles: ["작곡", "작사"] },
+      { id: "gn:Dem Jointz", name: "Dem Jointz", roles: ["작곡"] },
+    ],
+    singers: [{ id: "aespa", name: "aespa" }],
+  };
+  const songSkipped: ProfileSongInput = {
+    id: "song-skip",
+    title: "넘긴 곡",
+    artist: "가수X",
+    makers: [{ id: "jehwi", name: "제휘", roles: ["작곡"] }],
+    singers: [{ id: "sx", name: "가수X" }],
+  };
+
+  let anon = emptyProfileState("merge-anon-1", 1000);
+  anon = recordStartSession(anon, {
+    sessionId: "ses-1",
+    song: songA,
+    path: [{ kind: "song", id: "song-a", label: "밤편지" }],
+    at: 1000,
+  });
+  anon = recordPlaySong(anon, songA, { playMs: 12_000, countPlay: true, sessionId: "ses-1", at: 1100 });
+  anon = recordKeepSong(anon, songA, { sessionId: "ses-1", at: 1200 });
+  // 같은 곡을 다시 담아도 kept·keptSongs(in-degree)·songsSeen 중복 증가 안 됨
+  anon = recordKeepSong(anon, songA, { sessionId: "ses-1", at: 1300 });
+  anon = recordSkipSong(anon, songSkipped, { sessionId: "ses-1", at: 1400 });
+  anon = recordKeepSong(anon, songB, { sessionId: "ses-1", at: 1500 });
+
+  check("같은 곡 중복 담기: totals.kept는 2곡", anon.totals.kept, 2);
+  check("같은 곡 중복 담기: songsSeen은 고유 곡 수 3곡", anon.totals.songsSeen, 3);
+  check("in-degree: 제휘는 담은 2곡 참여(넘긴 곡 제외, 한 곡 다중 역할도 1회)", anon.people["jehwi"]?.keptSongs, 2);
+  check("in-degree: 아이유는 작사+가수 동시 참여여도 곡당 1회씩 2곡", anon.people["iu"]?.keptSongs, 2);
+  check("담은 곡 2곡(<3)일 때 지도는 비워 둠", buildCreditGraph(anon, 30).nodes.length, 0);
+
+  // 원격(Firestore)에 이미 song-a(담음, 20초 재생)와 song-c(담음)가 있던 상태에서 로그인 병합
+  let remote = emptyProfileState("u_user1", 500);
+  remote = recordKeepSong(remote, songA, { at: 600 });
+  remote = recordPlaySong(remote, songA, { playMs: 20_000, countPlay: true, at: 700 });
+  remote = recordKeepSong(remote, songC, { at: 800 });
+
+  const merged1 = mergeProfileStates(remote, anon);
+  check("로그인 병합: 중복 아님", merged1.skippedDuplicate, false);
+  check("로그인 병합: 양쪽에 있던 song-a가 중복 집계되지 않고 kept 총 3곡(a,b,c)", merged1.state.totals.kept, 3);
+  check("로그인 병합: song-a 재생 시간 합산(20s+12s=32s)", merged1.state.songs["song-a"]?.playMs, 32_000);
+  check("로그인 병합: 제휘 in-degree는 여전히 2곡(a,b)", merged1.state.people["jehwi"]?.keptSongs, 2);
+  check("담은 곡 3곡 이상이면 지도 노드 생성", buildCreditGraph(merged1.state, 30).nodes.length > 0, true);
+
+  // 같은 mergeId로 두 번째 합치기 시도 시 중복 방지
+  const merged2 = mergeProfileStates(merged1.state, anon);
+  check("로그인 중복 병합 방지: skippedDuplicate=true", merged2.skippedDuplicate, true);
+  check("로그인 중복 병합 방지: 재생 시간 그대로 유지", merged2.state.songs["song-a"]?.playMs, 32_000);
+
+  const top = computeTopLists(merged1.state, 5);
+  check("Top 만든 사람 1위는 keptSongs 2곡인 제휘", top.makers[0]?.id, "jehwi");
+}
+
+// ── [B] firestore.rules 정적 검증 ──
+{
+  const fs = await import("node:fs");
+  const rules = fs.readFileSync(new URL("../firestore.rules", import.meta.url), "utf8");
+  check("firestore.rules: users/{uid} 본인만 허용", /match\s+\/users\/\{uid\}[\s\S]*request\.auth\.uid\s*==\s*uid/.test(rules), true);
+  check("firestore.rules: 하위 컬렉션 재귀 와일드카드 포함", /match\s+\/\{document=\*\*\}/.test(rules), true);
+  check("firestore.rules: 기본 전체 거부 포함", /allow\s+read,\s*write:\s*if\s*false/.test(rules), true);
 }
 
 console.log(`${passed} passed, ${failed} failed`);
