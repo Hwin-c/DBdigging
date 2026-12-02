@@ -377,6 +377,36 @@ let loadedKey: string | null = null;
 let seq = 0;
 const listeners = new Set<(s: PlayerState) => void>();
 
+export type AudioPlayListener = (key: string, playedMs: number, startedNewPlay: boolean) => void;
+const playListeners = new Set<AudioPlayListener>();
+
+/** 실제 audio 요소에서 재생된 시간(ms)과 재생 시작 횟수를 알린다 (프로필 수집용) */
+export function subscribeAudioPlay(fn: AudioPlayListener): () => void {
+  playListeners.add(fn);
+  return () => {
+    playListeners.delete(fn);
+  };
+}
+
+let segKey: string | null = null;
+let segStartMediaS = 0;
+let segStartWallMs = 0;
+let segCountedPlay = false;
+
+function flushAudioSegment() {
+  if (!segKey) return;
+  const key = segKey;
+  const mediaMs = audio ? Math.round((audio.currentTime - segStartMediaS) * 1000) : 0;
+  const wallMs = Math.round(performance.now() - segStartWallMs);
+  const playedMs = Math.max(0, Math.min(35_000, mediaMs > 0 ? mediaMs : Math.min(wallMs, 30_000)));
+  const isFirst = !segCountedPlay;
+  segCountedPlay = true;
+  segKey = null;
+  if (playedMs >= 200 || isFirst) {
+    playListeners.forEach((fn) => fn(key, playedMs, isFirst));
+  }
+}
+
 function emit(next: PlayerState) {
   state = next;
   listeners.forEach((l) => l(state));
@@ -387,13 +417,21 @@ function getAudio(): HTMLAudioElement {
     audio = new Audio();
     audio.preload = "none";
     audio.addEventListener("ended", () => {
+      flushAudioSegment();
+      segCountedPlay = false; // 끝까지 듣고 다시 재생하면 새 재생 횟수로 센다
       if (state.key) emit({ key: state.key, status: "paused" });
     });
     audio.addEventListener("pause", () => {
+      flushAudioSegment();
       if (state.status === "playing") emit({ key: state.key, status: "paused" });
     });
     audio.addEventListener("playing", () => {
-      if (state.key) emit({ key: state.key, status: "playing" });
+      if (state.key) {
+        segKey = state.key;
+        segStartMediaS = audio?.currentTime ?? 0;
+        segStartWallMs = performance.now();
+        emit({ key: state.key, status: "playing" });
+      }
     });
   }
   return audio;
@@ -420,6 +458,8 @@ export const player = {
   async play(key: string, resolve: () => Promise<PreviewResult | null>): Promise<PreviewResult | null> {
     const my = ++seq;
     const a = getAudio();
+    flushAudioSegment();
+    segCountedPlay = false;
     a.pause(); // 이전 곡은 받는 동안에도 즉시 멈춘다
     emit({ key, status: "loading" });
     let p: PreviewResult | null = null;
@@ -450,6 +490,8 @@ export const player = {
   playNow(key: string, p: PreviewResult): void {
     const my = ++seq;
     const a = getAudio();
+    flushAudioSegment();
+    segCountedPlay = false;
     a.pause();
     emit({ key, status: "loading" });
     a.src = p.url;
@@ -459,6 +501,8 @@ export const player = {
   /** 이 카드는 재생할 미리듣기가 없다: 이전 곡을 멈추고 이 카드만 선택된 상태로 둔다 */
   markNone(key: string) {
     seq++;
+    flushAudioSegment();
+    segCountedPlay = false;
     audio?.pause();
     emit({ key, status: "idle" });
   },
@@ -473,6 +517,8 @@ export const player = {
   },
   stop() {
     seq++;
+    flushAudioSegment();
+    segCountedPlay = false;
     audio?.pause();
     emit({ key: null, status: "idle" });
   },
