@@ -119,3 +119,200 @@ body {
     opacity: 0;
   }
 }
+
+/* ───────── 모바일 전용 (max-width: 640px) ───────── */
+@media (max-width: 640px) {
+  html,
+  body,
+  .dig-root {
+    overflow-x: clip;
+  }
+
+  body {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
+  .dig-header-right,
+  .start-search-form,
+  .start-examples-wrap,
+  .start-example-chip,
+  .start-example-title,
+  .dig-flow-root,
+  .dig-path-nav,
+  .dig-path-list,
+  .dig-path-item,
+  .dig-follow-toggle,
+  .mode-btn,
+  .card-body,
+  .card-reason-wrap,
+  .card-title-wrap,
+  .card-chip-btn,
+  .card-chip-name,
+  .card-sound-bars-col,
+  .card-sound-origin {
+    min-width: 0;
+  }
+
+  .dig-brand-link {
+    flex-shrink: 0;
+  }
+
+  .start-search-submit {
+    white-space: nowrap;
+  }
+
+  .start-examples-label {
+    text-align: center;
+  }
+
+  .start-examples-chips {
+    max-width: 100%;
+  }
+
+  /* 1. 시작 화면 큰 제목: 두 줄 모두 한 줄씩 유지 */
+  .start-hero-title {
+    font-size: clamp(28px, 8vw, 56px);
+  }
+
+  /* 2. 떠 있는 앨범 이미지: 640px 이하에서 숨김 (글자·칩과 겹침 방지) */
+  .start-floating-covers {
+    display: none;
+  }
+
+  /* 3. 시작 화면 예시 칩이 화면 폭을 넘지 않도록 제한 */
+  .start-examples-wrap {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .start-example-chip {
+    max-width: 100%;
+  }
+
+  .start-example-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 4. 카드 위쪽 경로: 앞부분은 '…'으로 접고 마지막 2단계만 왼쪽부터 표시 */
+  .dig-path-nav {
+    margin-left: 0;
+    margin-right: 0;
+    padding-left: 0;
+    padding-right: 0;
+    overflow-x: hidden;
+  }
+
+  .dig-path-list {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .dig-path-ellipsis {
+    display: flex;
+  }
+
+  .dig-path-item[data-before-last2] {
+    display: none;
+  }
+
+  .dig-path-item[data-first-last2] .dig-path-arrow {
+    display: none;
+  }
+
+  .dig-path-song {
+    max-width: 132px;
+  }
+
+  .dig-path-person {
+    max-width: 120px;
+  }
+
+  /* 5. '따라가는 사람 …' 줄과 'OO 집중 중 ×' 버튼 */
+  .dig-follow-bar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .dig-follow-toggle {
+    flex: 1 1 180px;
+    max-width: 100%;
+  }
+
+  .dig-focus-pill {
+    flex-shrink: 0;
+    max-width: 100%;
+    white-space: nowrap;
+  }
+
+  .dig-focus-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 6. 사람 칩 가로 줄: 스크롤 막대 숨김 + 오른쪽 끝 흐림 */
+  .dig-chip-row-wrap {
+    margin-left: -16px;
+    margin-right: -16px;
+  }
+
+  .dig-chip-row {
+    margin-left: 0;
+    margin-right: 0;
+    padding-left: 16px;
+    padding-right: 36px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .dig-chip-row::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  .dig-chip-row-fade[data-visible="true"] {
+    display: block;
+    pointer-events: none;
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 36px;
+    background: linear-gradient(to right, rgba(255, 255, 255, 0), #ffffff 85%);
+  }
+
+  /* 7. 분위기 버튼 4개: 짧은 문구 + 한 줄 유지 */
+  .mode-btn {
+    white-space: nowrap;
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .mode-label-desktop {
+    display: none;
+  }
+
+  .mode-label-mobile {
+    display: inline;
+  }
+
+  /* 카드 내부 Genius 칩 + 외부 링크 줄 넘침 방지 */
+  .card-genius-item {
+    min-width: 0;
+  }
+
+  .card-sound-legend {
+    min-width: 0;
+  }
+
+  .card-sound-origin {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

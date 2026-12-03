@@ -1,7 +1,7 @@
 "use client";
 import clsx from "clsx";
 import { Loader2, Search } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useAsync } from "@/hooks/useAsync";
 import { spotifySearch, spotifyTrackUrl, type SpotifyTrack } from "@/lib/proxy";
 import { rememberSpotifyTrack } from "@/lib/deck";
@@ -127,6 +127,14 @@ export function StartScreen({
 }) {
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
+  const [mobilePlaceholder, setMobilePlaceholder] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 640px)");
+    const sync = () => setMobilePlaceholder(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
   const search = useAsync(query ? () => startSearch(query) : null, [query]);
   const showing = !!query;
   // Spotify 곡을 고르면 MusicBrainz 녹음을 찾는 동안 그 줄에 표시
@@ -259,18 +267,18 @@ export function StartScreen({
       <section className={clsx("relative flex flex-col items-center px-4", showing ? "pt-16" : "min-h-[86svh] justify-center")}>
         {!showing && (
           <>
-            <FloatingCovers songs={floating} spots={SPOTS} className="hidden md:block" onPick={(s) => void pickPopularOrExample(s)} />
-            <FloatingCovers songs={floating} spots={SPOTS_MOBILE} className="md:hidden" onPick={(s) => void pickPopularOrExample(s)} />
+            <FloatingCovers songs={floating} spots={SPOTS} className="start-floating-covers hidden md:block" onPick={(s) => void pickPopularOrExample(s)} />
+            <FloatingCovers songs={floating} spots={SPOTS_MOBILE} className="start-floating-covers md:hidden" onPick={(s) => void pickPopularOrExample(s)} />
           </>
         )}
 
-        <h1 className="relative text-center text-[34px] font-bold leading-[1.08] tracking-[-0.04em] md:text-[56px]">
+        <h1 className="start-hero-title relative text-center text-[34px] font-bold leading-[1.08] tracking-[-0.04em] md:text-[56px]">
           <span className="block text-[#B4B4B8]">좋아하는 곡 하나로</span>
           <span className="block text-black">만든 사람을 따라 파고들기</span>
         </h1>
 
         <form
-          className="relative mt-8 flex w-full max-w-[460px] items-center gap-2"
+          className="start-search-form relative mt-8 flex w-full max-w-[460px] items-center gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             submit(text);
@@ -283,14 +291,14 @@ export function StartScreen({
             id="q"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="곡 제목과 가수 (예: 밤편지 아이유)"
+            placeholder={mobilePlaceholder ? "곡 제목 또는 가수" : "곡 제목과 가수 (예: 밤편지 아이유)"}
             autoComplete="off"
             enterKeyHint="search"
             className="h-12 min-w-0 flex-1 rounded-full bg-[#F2F2F2] px-5 text-[15px] text-black outline-none placeholder:text-[#9A9A9E] focus:ring-2 focus:ring-black"
           />
           <button
             type="submit"
-            className="flex h-12 shrink-0 items-center gap-1.5 rounded-full bg-black px-5 text-[15px] font-semibold text-white"
+            className="start-search-submit flex h-12 shrink-0 items-center gap-1.5 rounded-full bg-black px-5 text-[15px] font-semibold text-white"
           >
             {search.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
             찾기
@@ -298,9 +306,9 @@ export function StartScreen({
         </form>
 
         {!showing && (
-          <div className="relative mt-5 flex max-w-[520px] flex-col items-center gap-2">
-            {examplesLabel && <p className="text-[12px] text-[#9A9A9E]">{examplesLabel}</p>}
-            <div className="flex flex-wrap justify-center gap-2">
+          <div className="start-examples-wrap relative mt-5 flex max-w-[520px] flex-col items-center gap-2">
+            {examplesLabel && <p className="start-examples-label text-[12px] text-[#9A9A9E]">{examplesLabel}</p>}
+            <div className="start-examples-chips flex flex-wrap justify-center gap-2">
             {[...examples.filter((e) => e.popular), ...examples.filter((e) => !e.popular)].map((e: StartExampleSong, i, all) => (
               <Fragment key={e.id}>
                 {/* 인기곡 뒤에 기존 예시 곡이 이어지면 머리글 없이 줄을 나눈다 */}
@@ -310,7 +318,7 @@ export function StartScreen({
                 disabled={!!resolving}
                 onClick={() => void pickPopularOrExample(e)}
                 title={`${e.title} · ${e.artist}`}
-                className="flex min-h-[44px] items-center gap-2 rounded-full border border-[#E5E5E5] bg-white py-1.5 pl-1.5 pr-4 text-[14px] text-black hover:border-black disabled:opacity-60"
+                className="start-example-chip flex min-h-[44px] items-center gap-2 rounded-full border border-[#E5E5E5] bg-white py-1.5 pl-1.5 pr-4 text-[14px] text-black hover:border-black disabled:opacity-60"
               >
                 <Cover
                   releaseGroupId={e.releaseGroupId}
@@ -320,10 +328,10 @@ export function StartScreen({
                   isrc={e.isrc}
                   title={e.title}
                   artist={e.artist}
-                  className="h-8 w-8 rounded-full"
+                  className="h-8 w-8 shrink-0 rounded-full"
                 />
-                <span>{e.title}</span>
-                {resolving === e.id && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#6E6E73]" />}
+                <span className="start-example-title">{e.title}</span>
+                {resolving === e.id && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#6E6E73]" />}
               </button>
               </Fragment>
             ))}
