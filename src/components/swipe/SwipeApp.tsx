@@ -4,7 +4,7 @@ import { Bookmark, Heart, Loader2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Deck, SOUND_MODES, modeToast, type DeckCard, type DeckNotice, type DeckSnapshot } from "@/lib/deck";
+import { Deck, SOUND_MODES, modeToast, type DeckCard, type DeckNotice, type DeckSnapshot, type SoundMode } from "@/lib/deck";
 import { loadNote, loadShowKeptSetting, saveNote, type NoteItem } from "@/lib/note";
 import { player, subscribeAudioPlay, type PlayerState } from "@/lib/preview";
 import { profileSongsToNoteItems, profileTracker, songInputFromCard } from "@/lib/profile";
@@ -39,6 +39,13 @@ const MODE_TOAST_MS = 3600;
 const ACTION_TOAST_MS = 8000;
 /** 시작 화면에 떠 있는 커버 최대 장수 (큰 화면 자리 수) */
 const FLOATING_MAX = 9;
+
+const MOBILE_MODE_LABEL: Record<SoundMode, string> = {
+  similar: "비슷하게",
+  energetic: "신나게",
+  calm: "잔잔하게",
+  new: "다르게",
+};
 
 function usePlayer(): PlayerState {
   const [s, setS] = useState<PlayerState>(player.state);
@@ -408,7 +415,7 @@ export function SwipeApp() {
   const focus = useCallback((id: string | null) => deckRef.current?.focus(id), []);
 
   return (
-    <div className="min-h-screen bg-white text-black">
+    <div className="dig-root min-h-screen bg-white text-black">
       <header className="mx-auto flex h-14 w-full max-w-[960px] items-center justify-between px-4">
         <Link
           href="/"
@@ -416,11 +423,11 @@ export function SwipeApp() {
             player.stop();
             if (!dig) window.scrollTo({ top: 0, behavior: "smooth" });
           }}
-          className="text-[17px] font-bold tracking-[-0.03em]"
+          className="dig-brand-link text-[17px] font-bold tracking-[-0.03em]"
         >
           디비디깅
         </Link>
-        <div className="flex items-center gap-1.5">
+        <div className="dig-header-right flex items-center gap-1.5">
           <Link
             href="/me?tab=note"
             onClick={() => player.stop()}
@@ -459,11 +466,12 @@ export function SwipeApp() {
                     if (r) showToast(modeToast(m.id, r.baseTitle, r.n, r.pending), MODE_TOAST_MS);
                   }}
                   className={clsx(
-                    "min-h-[36px] flex-1 rounded-full px-2 text-[13px]",
+                    "mode-btn min-h-[36px] flex-1 rounded-full px-2 text-[13px]",
                     snap.mode === m.id ? "bg-white font-semibold text-black shadow-[0_1px_2px_rgba(0,0,0,0.12)]" : "text-[#6E6E73] hover:text-black",
                   )}
                 >
-                  {m.label}
+                  <span className="mode-label-desktop">{m.label}</span>
+                  <span className="mode-label-mobile hidden">{MOBILE_MODE_LABEL[m.id]}</span>
                 </button>
               ))}
             </div>

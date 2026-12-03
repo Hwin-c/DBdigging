@@ -344,12 +344,12 @@ export function SwipeCard({
         <Sleeve card={card} playing={playing} drag={drag} rightLabel={keptLikes > 0 ? "더 좋아요" : HINT.right} />
       </div>
 
-      <div className="mx-auto mt-5 w-full max-w-[340px] md:mt-7 md:w-[78%]">
+      <div className="card-body mx-auto mt-5 w-full max-w-[340px] md:mt-7 md:w-[78%]">
         <div className="mb-1.5 flex flex-wrap items-center gap-2">
           {card.isOrigin ? (
             <p className="text-[12px] font-semibold tracking-[-0.01em] text-[#6E6E73]">시작 곡</p>
           ) : (
-            <div className="min-w-0 flex-1">
+            <div className="card-reason-wrap min-w-0 flex-1">
               <ReasonLine
                 vias={card.via}
                 baseTitle={baseTitle}
@@ -367,7 +367,7 @@ export function SwipeCard({
         </div>
 
         <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1">
+          <div className="card-title-wrap min-w-0 flex-1">
             <h2 className="break-words text-[26px] font-bold leading-[1.15] tracking-[-0.03em] text-black">
               {card.title}
             </h2>
@@ -405,7 +405,7 @@ export function SwipeCard({
                     aria-pressed={focused}
                     title={focused ? `${p.name} (${p.role}) · 집중 해제` : `${p.name} (${p.role}) · 이 사람으로 파기`}
                     className={clsx(
-                      "inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
+                      "card-chip-btn inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
                       focused
                         ? "border-black bg-black text-white"
                         : connected
@@ -413,7 +413,7 @@ export function SwipeCard({
                           : "border-[#E5E5E5] text-black hover:border-black",
                     )}
                   >
-                    <span className="max-w-[150px] truncate">{p.name}</span>
+                    <span className="card-chip-name max-w-[150px] truncate">{p.name}</span>
                     <span className={clsx("shrink-0", focused ? "text-[#D4D4D4]" : "text-[#9A9A9E]")}>{p.role}</span>
                     {connected && (
                       <span
@@ -435,7 +435,7 @@ export function SwipeCard({
               const connected = !!linked && connectedIds.has(linked.personId);
               const roleText = g.roles.join("·");
               return (
-                <li key={`g-${g.name}`} className="inline-flex max-w-full items-center gap-0.5">
+                <li key={`g-${g.name}`} className="card-genius-item inline-flex max-w-full items-center gap-0.5">
                   {linked ? (
                     // 연결됨: MusicBrainz 칩과 똑같이 그 사람으로 파기
                     <button
@@ -444,7 +444,7 @@ export function SwipeCard({
                       aria-pressed={on}
                       title={`${g.name} (${roleText}) · Genius 크레딧, MusicBrainz 인물과 연결됨`}
                       className={clsx(
-                        "inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
+                        "card-chip-btn inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
                         on
                           ? "border-black bg-black text-white"
                           : connected
@@ -452,7 +452,7 @@ export function SwipeCard({
                             : "border-[#B4B4B8] text-black hover:border-black",
                       )}
                     >
-                      <span className="max-w-[150px] truncate">{g.name}</span>
+                      <span className="card-chip-name max-w-[150px] truncate">{g.name}</span>
                       <span className={clsx("shrink-0", on ? "text-[#D4D4D4]" : "text-[#9A9A9E]")}>{roleText}</span>
                       {connected && (
                         <span
@@ -472,9 +472,9 @@ export function SwipeCard({
                       onClick={() => void pressGenius(g)}
                       aria-busy={linking === g.name}
                       title={`${g.name} (${roleText}, Genius 크레딧) · 누르면 MusicBrainz에서 찾아 파기`}
-                      className="inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-[#C4C4C8] px-3 text-[13px] text-[#6E6E73] hover:border-[#6E6E73]"
+                      className="card-chip-btn inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-[#C4C4C8] px-3 text-[13px] text-[#6E6E73] hover:border-[#6E6E73]"
                     >
-                      <span className="max-w-[140px] truncate">{g.name}</span>
+                      <span className="card-chip-name max-w-[140px] truncate">{g.name}</span>
                       <span className="shrink-0 text-[#9A9A9E]">{roleText}</span>
                       {linking === g.name ? (
                         <Loader2 className="ml-0.5 h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none" aria-label="연결 중" />
@@ -518,7 +518,7 @@ export function SwipeCard({
                     aria-pressed={on}
                     title={`${name} (가수) · 부른 다른 곡 파기`}
                     className={clsx(
-                      "inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
+                      "card-chip-btn inline-flex min-h-[32px] max-w-full items-center gap-1 whitespace-nowrap rounded-full border px-3 text-[13px]",
                       on
                         ? "border-black bg-black text-white"
                         : connected
@@ -526,7 +526,7 @@ export function SwipeCard({
                           : "border-[#E5E5E5] text-black hover:border-black",
                     )}
                   >
-                    <span className="max-w-[150px] truncate">{name}</span>
+                    <span className="card-chip-name max-w-[150px] truncate">{name}</span>
                     <span className={clsx("shrink-0", on ? "text-[#D4D4D4]" : "text-[#9A9A9E]")}>가수</span>
                     {connected && (
                       <span
@@ -631,7 +631,7 @@ export function SwipeCard({
               {soundBars.map((row) => (
                 <div key={row.label} className="flex items-center gap-2.5">
                   <span className="w-[52px] shrink-0 text-[12px] text-[#6E6E73]">{row.label}</span>
-                  <div className="flex flex-1 flex-col gap-1">
+                  <div className="card-sound-bars-col flex flex-1 flex-col gap-1">
                     <div className="h-[4px] w-full overflow-hidden rounded-full bg-[#F2F2F4]">
                       <div
                         className="h-full rounded-full bg-[#B4B4B8]"
@@ -649,12 +649,12 @@ export function SwipeCard({
               ))}
             </div>
 
-            <div className="mt-2 flex items-center gap-3 text-[11px] text-[#9A9A9E]">
-              <span className="inline-flex items-center gap-1">
-                <span aria-hidden className="inline-block h-[4px] w-3 rounded-full bg-[#B4B4B8]" />
-                {baseTitle ? `시작 곡 (${baseTitle})` : "시작 곡"}
+            <div className="card-sound-legend mt-2 flex items-center gap-3 text-[11px] text-[#9A9A9E]">
+              <span className="card-sound-origin inline-flex items-center gap-1">
+                <span aria-hidden className="inline-block h-[4px] w-3 shrink-0 rounded-full bg-[#B4B4B8]" />
+                <span className="card-sound-origin">{baseTitle ? `시작 곡 (${baseTitle})` : "시작 곡"}</span>
               </span>
-              <span className="inline-flex items-center gap-1 text-[#444]">
+              <span className="inline-flex shrink-0 items-center gap-1 text-[#444]">
                 <span aria-hidden className="inline-block h-[5px] w-3 rounded-full bg-black" />
                 이 곡
               </span>
